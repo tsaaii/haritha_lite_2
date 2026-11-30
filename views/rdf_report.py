@@ -129,7 +129,7 @@ def _phase_view(hist, phase: str, b=None):
     b = b or _book(hist)
     v, others = rdf_master.split_tracked(rdf_master.view(hist, phase, b))
     all_last = rdf_master.view(hist[-1:], "all", b)[0] if hist else None
-    r = rdf_report.build(v, rdf_master.PHASE_LABEL.get(phase, ""), _extras(phase), all_last, others) if v else None
+    r = rdf_report.build(v, rdf_master.PHASE_LABEL.get(phase, ""), _extras(phase), all_last, others, phase) if v else None
     return v, r, b, others
 
 
@@ -305,6 +305,15 @@ def api_upload():
                         "sites": len(t.sites), "replaced": replaced,
                         "kind": "master sheet" if t.kind == "master" else "daily tracker"})
     ok = any(x["ok"] for x in results)
+    if ok:
+        try:
+            hist, _ = _load()
+            b = _book(hist)
+            for x in results:
+                if x["ok"]:
+                    x["notes"] = rdf_master.upload_notes(hist, date.fromisoformat(x["date"]), b)
+        except Exception:
+            logger.exception("rdf_report: could not work out upload notes")
     out = {"ok": ok, "results": results}
     if ok:
         out.update(_sheet_payload(_phase(request.form.get("phase"))))
@@ -439,9 +448,15 @@ def api_detail():
 @bp.route(URL_PREFIX + "/api/master.csv")
 @_api
 def api_master():
+    """?date=YYYY-MM-DD (optional): the master sheet as of that day, to cross-check figures."""
     hist, err = _load()
-    body = rdf_master.master_csv(hist)
-    stamp = hist[-1].date.strftime("%d-%m-%Y") if hist else "empty"
+    try:
+        day = date.fromisoformat(request.args.get("date", "")) if request.args.get("date") else None
+    except ValueError:
+        day = None
+    body = rdf_master.master_csv(hist, day=day)
+    pick = [t.date for t in hist if day is None or t.date <= day]
+    stamp = pick[-1].strftime("%d-%m-%Y") if pick else "empty"
     resp = Response(body, mimetype="text/csv")
     resp.headers["Content-Disposition"] = f'attachment; filename="RDF_master_{stamp}.csv"'
     return _no_cache(resp)

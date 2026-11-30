@@ -72,7 +72,9 @@
     <label class="drop" id="drop">
       <input type="file" id="files" accept=".csv,text/csv" multiple hidden>
       <span>Upload the day's CSV</span>
-      <small>The master sheet (Phase, Agency, Site, Awarded, Disposed on &lt;day&gt;, Cumulative, Balance), or the old daily RDF tracker.
+      <small>The master sheet: Phase, Agency, Operated by, Site, Awarded (MT), Disposed on &lt;day&gt; (MT), with or without Cumulative.
+        Without Cumulative, the app adds each day to its running total (so upload every day, and change the date in the header).
+        The old daily RDF tracker also works.
         Picking a file updates the report and downloads its PDF straight away. Each file is filed under its day (the "Disposed on" column, or the tracker's "as on" date); the same day again replaces it.
         A blank Balance means the site isn't tracked daily.</small>
     </label>
@@ -85,6 +87,7 @@
       <h3>Master sheet</h3>
       <p class="small c5">One row per site per phase: the daily tracker's sites with today's figures, every other site with its final figure from the phase sheet (<span id="sheet-src">built-in</span> copy).</p>
       <div class="master-actions">
+        <label class="small c5">As of <input type="date" id="master-day" min="{{ range_min }}" max="{{ range_max }}" value="{{ range_max }}"></label>
         <a class="btn btn--secondary" id="master-dl" href="{{ cfg.api.master }}">Download master CSV</a>
         <label class="btn btn--ghost">Replace phase sheet<input type="file" id="sheet-file" accept=".csv,text/csv" hidden></label>
       </div>

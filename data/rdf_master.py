@@ -35,7 +35,7 @@ import os
 import re
 import secrets
 import threading
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timezone
 
 from data import rdf_tracker
@@ -414,6 +414,10 @@ class Book:
     # so a site keeps its id (and its line on the charts) when the upload format changes.
     catalog: dict | None = None
     links: dict | None = None
+    # Master-format days, worked out once in date order (running cumulative, see _run_master_days):
+    day_rows: dict = field(default_factory=dict)      # date -> [SiteDay]
+    checks: dict = field(default_factory=dict)        # date -> [{sid, site, ..., sheet, ours, diff}]
+    daily_start: date | None = None                   # first daily-only (no Cumulative column) day
 
 
 def book(hist: list[Tracker], uploads: dict | None = None, items: list[dict] | None = None) -> Book:
@@ -443,7 +447,58 @@ def book(hist: list[Tracker], uploads: dict | None = None, items: list[dict] | N
             for s in _tracker_rows(b, last):
                 b.catalog.setdefault((s.phase, s.agency.lower(), s.site.lower()), []).append((s.sid, s.awarded, s.key))
         b.links = {}
+        _run_master_days(b, [t for t in hist if t.kind == "master"])
     return b
+
+
+# Minimum RDF yield of measured MSW (user, 23-30 Nov 2026): a site with 100 MT of MSW yields at least 8 MT of RDF.
+# Used for the balance when a sheet has no Balance column, and for "% of RDF disposed" (capped at 100%).
+MIN_RDF = 0.08
+
+
+def _run_master_days(b: Book, days: list[Tracker]) -> None:
+    """Cumulative for master-format days (user, 30 Nov 2026).
+
+    Until the first daily-only file (no Cumulative column), a file's Cumulative is the figure. From that day on,
+    a site's cumulative = its previous cumulative + that day's disposal: the app's running total is the
+    record. A Cumulative column in a later file is only compared with it (b.checks), never used.
+    Days are taken in date order, so uploading a missed or corrected day fixes every day after it.
+    A site is matched across days by Site ID when the sheet has one, else by phase + agency + name."""
+    days = sorted(days, key=lambda t: t.date)
+    b.daily_start = next((t.date for t in days if not t.has_cum), None)
+    run: dict[str, float] = {}
+    ids: dict[str, tuple[str, str]] = {}
+    for t in days:
+        daily = b.daily_start is not None and t.date >= b.daily_start
+        out, chk, used = [], [], set()
+        for s in t.sites:
+            if s.site_id and s.site_id in ids and ids[s.site_id][0] not in used:
+                sid, key = ids[s.site_id]
+            else:
+                sid, key = _link(b, s, used)
+                if s.site_id:
+                    ids[s.site_id] = (sid, key)
+            used.add(sid)
+            ph, ag, nm, key = _apply_identity(sid, s.phase, s.agency, _SUFFIX_N.sub("", s.site), key, b.ident)
+            v = _value_edit(b, sid, t.date, s.tracked)
+            today = v.get("today", s.today)
+            if "cum" in v:
+                cum = v["cum"]                                   # a quick edit sets the total from here on
+            elif not daily and s.cum_given:
+                cum = s.cum                                      # starting point: the file's figure
+            elif sid in run:
+                cum = round(run[sid] + today, 2)                 # running total
+            else:
+                cum = s.cum if s.cum_given else today            # a site seen for the first time
+            if daily and s.cum_given and "cum" not in v and abs(s.cum - cum) > 0.005:
+                chk.append({"sid": sid, "phase": ph, "agency": ag, "site": nm, "sheet": s.cum, "ours": cum,
+                            "diff": round(s.cum - cum, 2)})
+            run[sid] = cum
+            bal = v.get("bal", s.bal if s.bal_given else max(0.0, round(s.awarded * MIN_RDF - cum, 2)))
+            out.append(replace(s, agency=ag, site=nm, phase=ph, sid=sid, key=key, today=today, cum=cum, bal=bal))
+        b.day_rows[t.date] = out
+        if chk:
+            b.checks[t.date] = chk
 
 
 def _value_edit(b: Book, sid: str, d: date | None, tracked: bool) -> dict:
@@ -483,16 +538,12 @@ def _link(b: Book, s: SiteDay, used: set[str]) -> tuple[str, str]:
 
 
 def _master_rows(b: Book, t: Tracker) -> list[SiteDay]:
-    """A master-format day: the file is the true copy (phase, agency, figures); only ids and edits are added."""
-    out, used = [], set()
-    for s in t.sites:
-        sid, key = _link(b, s, used)
-        used.add(sid)
-        ph, ag, nm, key = _apply_identity(sid, s.phase, s.agency, _SUFFIX_N.sub("", s.site), key, b.ident)
-        v = _value_edit(b, sid, t.date, s.tracked)
-        out.append(replace(s, agency=ag, site=nm, phase=ph, sid=sid, key=key,
-                           today=v.get("today", s.today), cum=v.get("cum", s.cum), bal=v.get("bal", s.bal)))
-    return out
+    """A master-format day, as worked out by _run_master_days (ids, running cumulative, edits)."""
+    if t.date not in b.day_rows:                 # a day the book wasn't built with: work it out on its own
+        keep = (b.daily_start, dict(b.checks))
+        _run_master_days(b, [t])
+        b.daily_start, b.checks = keep
+    return list(b.day_rows[t.date])
 
 
 def rows_for_day(b: Book, t: Tracker) -> list[SiteDay]:
@@ -581,24 +632,68 @@ def unassigned(hist: list[Tracker], b: Book | None = None) -> list[SiteDay]:
 # The master file (download + snapshot in the bucket)
 # ---------------------------------------------------------------------------
 
-def master_csv(hist: list[Tracker], b: Book | None = None) -> bytes:
-    """Latest day, every phase: Phase, Agency, Site, Awarded, Disposed on <day>, Cumulative, Balance."""
+def master_csv(hist: list[Tracker], b: Book | None = None, day: date | None = None) -> bytes:
+    """The master sheet as worked out by the app, as of `day` (default: the latest day on file).
+
+    Phase, Agency, Operated by, [Site ID], Site, Measured MSW (MT), Disposed on <day> (MT), Cumulative disposed (MT),
+    RDF % of MSW, % of RDF disposed (8% of MSW = 100%, capped) and, when that day's sheet also had a Cumulative
+    column after daily-only uploads began, the sheet's figure and the difference, to cross-check."""
     buf = io.StringIO()
     w = csv.writer(buf)
-    if not hist:
-        w.writerow(["Phase", "Agency", "Site", "Awarded (MT)", "Disposed today (MT)", "Cumulative disposed (MT)", "Balance (MT)"])
+    pick = [t for t in hist if day is None or t.date <= day]
+    if not pick:
+        w.writerow(["Phase", "Agency", "Operated by", "Site", "Measured MSW (MT)", "Disposed (MT)", "Cumulative disposed (MT)"])
         return buf.getvalue().encode("utf-8")
     b = b or book(hist)
-    t = hist[-1]
+    t = pick[-1]
     rows = rows_for_day(b, t)
     names = _names([rows], "p")
     rows.sort(key=lambda s: (PHASE_ORDER.index(s.phase) if s.phase in PHASE_ORDER else 9, s.agency, s.site))
-    w.writerow(["Phase", "Agency", "Site", "Awarded (MT)", f"Disposed on {t.date.day} {t.date:%b %Y} (MT)",
-                "Cumulative disposed (MT)", "Balance (MT)"])
+    chk = {c["sid"]: c for c in b.checks.get(t.date, [])}
+    ids = any(s.site_id for s in rows)
+    head = ["Phase", "Agency", "Operated by"] + (["Site ID"] if ids else []) + [
+        "Site", "Measured MSW (MT)", f"Disposed on {t.date.day} {t.date:%b %Y} (MT)", "Cumulative disposed (MT)",
+        "RDF % of MSW", "% of RDF disposed"]
+    if chk:
+        head += ["Cumulative in your sheet (MT)", "Difference: sheet - app (MT)"]
+    w.writerow(head)
     for s in rows:
-        w.writerow([PHASE_LABEL.get(s.phase, s.phase), s.agency, names[s.sid], f"{s.awarded:.2f}", f"{s.today:.2f}",
-                    f"{s.cum:.2f}", f"{s.bal:.2f}" if s.tracked else ""])
+        exp = s.awarded * MIN_RDF
+        line = [PHASE_LABEL.get(s.phase, s.phase), s.agency, s.operator or "Agency"] + ([s.site_id] if ids else []) + [
+            names[s.sid], f"{s.awarded:.2f}", f"{s.today:.2f}", f"{s.cum:.2f}",
+            f"{s.cum * 100 / s.awarded:.2f}%" if s.awarded > 0 else "",
+            f"{min(100.0, s.cum * 100 / exp):.0f}%" if exp > 0 else ""]
+        if chk:
+            c = chk.get(s.sid)
+            line += [f"{c['sheet']:.2f}", f"{c['diff']:.2f}"] if c else ["", ""]
+        w.writerow(line)
     return buf.getvalue().encode("utf-8")
+
+
+def upload_notes(hist: list[Tracker], d: date, b: Book | None = None) -> list[str]:
+    """Warnings for the upload message: missing days since daily-only uploads began, and sites where the
+    sheet's own Cumulative differs from the app's running total."""
+    b = b or book(hist)
+    notes = []
+    if b.daily_start and d >= b.daily_start:
+        on_file = {t.date for t in hist}
+        start = max([t.date for t in hist if t.kind == "master" and t.has_cum and t.date < b.daily_start] or [b.daily_start])
+        last = max(on_file)
+        gap, x = [], start
+        from datetime import timedelta
+        while x < last:
+            x += timedelta(days=1)
+            if x not in on_file:
+                gap.append(x)
+        if gap:
+            notes.append("No sheet on file for " + ", ".join(f"{g.day} {g:%b}" for g in gap[:7]) +
+                         (f" and {len(gap) - 7} more day(s)" if len(gap) > 7 else "") +
+                         ": their RDF is missing from the running total until you upload them.")
+    c = b.checks.get(d, [])
+    if c:
+        notes.append(f"{len(c)} site(s) have a Cumulative in your sheet that differs from the app's running total; "
+                     "download the master CSV for this day to see them. The app's figure is kept.")
+    return notes
 
 
 def detail(hist: list[Tracker], kind: str, value: str, b: Book | None = None) -> dict | None:

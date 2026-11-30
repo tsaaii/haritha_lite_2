@@ -63,6 +63,10 @@ class SiteDay:
     src: str = ""          # site name as written in the tracker (WhatsApp summary uses it)
     key: str = ""          # unique-site key for the Sites count
     base: str = ""         # site name without the view's suffixes (" · P3", " (2)"): what the edit form shows
+    operator: str = ""     # "Operated by" (master format, from 28 Nov 2026); "" = the agency itself
+    site_id: str = ""      # optional "Site ID" column: matches a site across days whatever its name
+    cum_given: bool = True # False = the file had no Cumulative column (daily-only, from 29 Nov 2026)
+    bal_given: bool = True # False = no Balance column: data/rdf_master.py works it out (8% of MSW - cumulative)
 
 
 @dataclass(frozen=True)
@@ -71,6 +75,7 @@ class Tracker:
     sites: tuple[SiteDay, ...]
     sheet_date: date       # the sheet's own date (its title / file name), usually date + 1
     kind: str = "tracker"  # "tracker" = the daily RDF tracker; "master" = the master-sheet format
+    has_cum: bool = True   # master format: the file had a Cumulative column
 
 
 class TrackerError(ValueError):
@@ -133,15 +138,21 @@ def _col(head: list[str], *starts: str) -> int:
 
 
 def _parse_master(rows: list[list[str]], hi: int, filename: str) -> Tracker:
+    """Master-sheet format. Columns (any order, case ignored):
+         Phase, Agency, [Operated by], [Site ID], Site, Awarded (MT) | Measured MSW (MT),
+         Disposed on <date> (MT), [Cumulative disposed (MT)], [Balance (MT)]
+    Without Cumulative the file is daily-only: data/rdf_master.py adds each day to the running total."""
     head = [_clean(c).lower() for c in rows[hi]]
-    ix = {"phase": _col(head, "phase"), "agency": _col(head, "agency"), "site": _col(head, "site"),
-          "awarded": _col(head, "awarded"), "today": _col(head, "disposed on", "disposed today"),
+    site_i = next((i for i, h in enumerate(head) if h.startswith("site") and not h.startswith("site id")), -1)
+    ix = {"phase": _col(head, "phase"), "agency": _col(head, "agency"), "site": site_i,
+          "op": _col(head, "operated", "operator"), "sid": _col(head, "site id"),
+          "awarded": _col(head, "awarded", "measured"), "today": _col(head, "disposed on", "disposed today"),
           "cum": _col(head, "cumulative"), "bal": _col(head, "balance")}
-    missing = [k for k in ("phase", "agency", "site", "today", "cum", "bal") if ix[k] < 0]
+    missing = [k for k in ("phase", "agency", "site", "today") if ix[k] < 0]
     if missing:
         raise TrackerError("This looks like the master sheet, but these columns are missing: " + ", ".join(missing) +
-                           ". Expected: Phase, Agency, Site, Awarded (MT), Disposed on <date> (MT), "
-                           "Cumulative disposed (MT), Balance (MT).")
+                           ". Expected: Phase, Agency, Operated by, Site, Awarded (MT), Disposed on <date> (MT), "
+                           "and optionally Cumulative disposed (MT).")
     d = None
     m = _DISPOSED_ON.search(_clean(rows[hi][ix["today"]]))
     if m:
@@ -176,16 +187,23 @@ def _parse_master(rows: list[list[str]], hi: int, filename: str) -> Tracker:
         if not code:
             bad.append(_clean(r[ix["phase"]]) or "(blank)")
             continue
-        bal_cell = _clean(r[ix["bal"]])
-        sites.append(SiteDay(agency, site, _num(r[ix["today"]]), _num(r[ix["cum"]]), _num(bal_cell),
-                             awarded=_num(r[ix["awarded"]]) if ix["awarded"] >= 0 else 0.0,
-                             phase=code, tracked=bool(bal_cell), src=re.sub(r"\s*\(\d+\)$", "", site)))
+        bal_cell = _clean(r[ix["bal"]]) if ix["bal"] >= 0 else None
+        op = _clean(r[ix["op"]]) if ix["op"] >= 0 else ""
+        sites.append(SiteDay(agency, site, _num(r[ix["today"]]), _num(r[ix["cum"]]) if ix["cum"] >= 0 else 0.0,
+                             _num(bal_cell or ""),
+                             awarded=_num(r[ix["awarded"]]) if ix["awarded"] >= 0 else 0.0, phase=code,
+                             # old master files: a blank Balance = not tracked; newer ones have no Balance column
+                             tracked=bool(bal_cell) if bal_cell is not None else True,
+                             src=re.sub(r"\s*\(\d+\)$", "", site),
+                             operator="" if op.lower() in ("", "agency", agency.lower()) else op,
+                             site_id=_clean(r[ix["sid"]]) if ix["sid"] >= 0 else "", cum_given=ix["cum"] >= 0,
+                             bal_given=ix["bal"] >= 0))
     if bad:
         raise TrackerError("Unknown phase: " + ", ".join(sorted(set(bad))[:5]) +
                            ". Use Phase 3, Phase 2, Phase 1 – 15%, Phase 1 or Old.")
     if not sites:
         raise TrackerError("The sheet has a header row but no site rows.")
-    return Tracker(d, tuple(sites), d + timedelta(days=1), kind="master")
+    return Tracker(d, tuple(sites), d + timedelta(days=1), kind="master", has_cum=ix["cum"] >= 0)
 
 
 def parse(raw: bytes, filename: str = "") -> Tracker:
