@@ -336,11 +336,13 @@
       applyAll(j);
       loadDays();
       (j.results || []).forEach(function (r) {
+        (r.notes || []).forEach(function (n) { say(r.file + ": " + n, false); });
         say(r.ok ? r.file + " (" + r.kind + "): filed under " + r.label + ", " + r.sites + " rows" +
                    (r.replaced ? ". It REPLACED the " + r.label + " already on file; if that's the wrong day, check the date in the 'Disposed on' column." : ", added.")
                  : r.file + ": " + r.error, r.ok);
       });
-      if (!failed.length) closePanel();          // all good: show the updated dashboard
+      var noted = (j.results || []).some(function (r) { return r.notes && r.notes.length; });
+      if (!failed.length && !noted) closePanel();          // all good: show the updated dashboard
       window.scrollTo({ top: 0, behavior: "smooth" });
       return downloadPdf(j.pdf_url, j.pdf_name).then(function () {
         notify("Dashboard updated to " + j.rep_label + " · PDF downloaded", true);
@@ -392,6 +394,9 @@
 
   $("gear").addEventListener("click", function () { if (!busy) msgs.textContent = ""; loadDays(); loadEdits(); openPanel(); });
   $("sheet-file").addEventListener("change", function () { uploadSheet(this.files[0]); this.value = ""; });
+  $("master-day").addEventListener("change", function () {
+    $("master-dl").href = cfg.api.master + (this.value ? "?date=" + this.value : "");
+  });
   editForm.addEventListener("submit", saveEdit);
   $("detail-close").addEventListener("click", closeDetail);
   $("detail-back").addEventListener("click", function () {

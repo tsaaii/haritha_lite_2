@@ -379,6 +379,14 @@ class LogChartTests(unittest.TestCase):
 NOV = os.path.join(ROOT, "tests", "fixtures", "Daily_RDF_tracker-18-11-2026.csv")
 
 
+def cols(header):
+    """Column index by meaning in a downloaded master CSV."""
+    h = [c.lower() for c in header]
+    f = lambda *k: next(i for i, c in enumerate(h) if any(c.startswith(x) for x in k))
+    return {"phase": f("phase"), "agency": f("agency"), "site": next(i for i, c in enumerate(h) if c == "site"),
+            "today": f("disposed on"), "cum": f("cumulative disposed")}
+
+
 class Master(unittest.TestCase):
     """The true copy: 17 Nov tracker + phase sheet, as approved by the user (RDF_master.csv, 19 Nov)."""
 
@@ -447,7 +455,7 @@ class Master(unittest.TestCase):
 
     def test_master_csv(self):
         rows = list(csv.reader(io.StringIO(rdf_master.master_csv(self.hist, self.b).decode())))
-        self.assertEqual(rows[0][:3], ["Phase", "Agency", "Site"])
+        self.assertEqual(rows[0][:4], ["Phase", "Agency", "Operated by", "Site"])
         self.assertEqual(len(rows) - 1, 293)
         self.assertEqual(rows[1][0], "Phase 3")                               # phases newest first
         self.assertEqual(rows[-1][0], "Old")
@@ -551,8 +559,9 @@ class MasterFormatUpload(Base):
     def test_master_day_continues_every_site(self):
         txt = self.master()
         rows = list(csv.reader(io.StringIO(txt)))
-        i = next(n for n, r in enumerate(rows) if r[2] == "Kurnool Joharapuram")
-        rows[i][4], rows[i][5] = "100.00", f"{float(rows[i][5]) + 100:.2f}"           # sent 100 MT on 18 Nov
+        c = cols(rows[0])
+        i = next(n for n, r in enumerate(rows) if r[c["site"]] == "Kurnool Joharapuram")
+        rows[i][c["today"]], rows[i][c["cum"]] = "100.00", f"{float(rows[i][c['cum']]) + 100:.2f}"   # sent 100 MT
         buf = io.StringIO()
         csv.writer(buf).writerows(rows)
         j = self.post(buf.getvalue().encode(), "RDF_master_18-11-2026.csv")
@@ -648,9 +657,11 @@ class AgencyPhaseRows(Base):
             self.post(f.read(), os.path.basename(NOV))
         rows = list(csv.reader(io.StringIO(self.master())))
         # Tharuni also sends 42.72 MT from a Phase 1 site it still has a balance at
-        i = next(n for n, r in enumerate(rows) if r[0] == "Phase 1" and r[1] == "Tharuni Associates" and r[6])
-        self.p1_site = rows[i][2]
-        rows[i][4], rows[i][5] = "42.72", f"{float(rows[i][5]) + 42.72:.2f}"
+        c = cols(rows[0])
+        i = next(n for n, r in enumerate(rows) if r[c["phase"]] == "Phase 1" and r[c["agency"]] == "Tharuni Associates"
+                 and r[c["site"]] == "Eluru")
+        self.p1_site = rows[i][c["site"]]
+        rows[i][c["today"]], rows[i][c["cum"]] = "42.72", f"{float(rows[i][c['cum']]) + 42.72:.2f}"
         buf = io.StringIO()
         csv.writer(buf).writerows(rows)
         self.assertTrue(self.post(buf.getvalue().encode(), "RDF_master_18-11-2026.csv")["ok"])
@@ -720,3 +731,89 @@ class RealDay22Nov(Base):
         self.assertNotEqual(z["status"], "Nothing today")
         self.assertEqual(r["k"]["today"], "1,260.16")         # Phase 3 only: 55.39 + 33.87 + 1,170.90
         self.assertEqual(self.c.get("/rdf/report.pdf?phase=p3").status_code, 200)
+
+
+ALL2211 = os.path.join(ROOT, "tests", "fixtures", "ALL_PHASE_RDF_-_2311.csv")
+
+
+class DailyOnly(Base):
+    """From 29 Nov 2026 the sheet has no Cumulative: the app keeps the running total (user, 30 Nov 2026)."""
+
+    def setUp(self):
+        super().setUp()
+        sign_in(self.c)
+        with open(ALL2211, "rb") as f:
+            self.base = list(csv.reader(io.StringIO(f.read().decode("utf-8-sig"))))
+        self.assertTrue(self.up(self.sheet("22 Nov 2026", {}, cum=True))["ok"])          # starting point
+
+    def up(self, text, name="day.csv"):
+        return self.c.post("/rdf/api/upload", headers=XRW, content_type="multipart/form-data",
+                           data={"files": (io.BytesIO(text.encode()), name)}).get_json()
+
+    def sheet(self, day, sent, cum=False, ids=False, cum_override=None, rename=None):
+        """The 22 Nov sites in the new layout; `sent` = {(phase, site): MT disposed that day}."""
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        head = ["Phase", "Agency", "Operated by"] + (["Site ID"] if ids else []) + ["Site", "Awarded (MT)", f"Disposed on {day} (MT)"]
+        w.writerow(head + (["Cumulative disposed (MT)"] if cum else []))
+        for n, r in enumerate(self.base[1:]):
+            ph, ag, site, aw, _today, c = r[0], r[1], r[2], r[3], r[4], r[5]
+            if rename and (ph, site) == rename[0]:
+                site = rename[1]
+            op = "Green Ops Pvt Ltd" if (ph, r[2]) == ("Phase 3", "Rajahmundry") else ag
+            line = [ph, ag, op] + ([f"S{n:03d}"] if ids else []) + [site, aw, f"{sent.get((ph, r[2]), 0):.2f}"]
+            if cum:
+                line.append(cum_override.get((ph, r[2]), c) if cum_override else c)
+            w.writerow(line)
+        return buf.getvalue()
+
+    def row(self, phase, site, agency="Tharuni Associates"):
+        hist = rdf_tracker.history()
+        return next(s for s in rdf_master.rows_for_day(rdf_master.book(hist), hist[-1])
+                    if s.phase == phase and s.agency == agency and s.site == site)
+
+    def test_running_total_and_corrections(self):
+        base = self.row("p3", "Rajahmundry").cum                                          # 7,121.17 on 22 Nov
+        self.assertAlmostEqual(base, 7121.17, places=2)
+        j = self.up(self.sheet("23 Nov 2026", {("Phase 3", "Rajahmundry"): 100}))
+        self.assertTrue(j["ok"], j)
+        self.assertEqual(j["results"][0]["date"], "2026-11-23")
+        self.assertAlmostEqual(self.row("p3", "Rajahmundry").cum, base + 100, places=2)
+        self.up(self.sheet("24 Nov 2026", {("Phase 3", "Rajahmundry"): 50}))
+        self.assertAlmostEqual(self.row("p3", "Rajahmundry").cum, base + 150, places=2)
+        # 23 Nov was really 120: re-upload that day; 24 Nov follows
+        self.up(self.sheet("23 Nov 2026", {("Phase 3", "Rajahmundry"): 120}))
+        self.assertAlmostEqual(self.row("p3", "Rajahmundry").cum, base + 170, places=2)
+        r = self.row("p3", "Rajahmundry")
+        self.assertEqual(r.operator, "Green Ops Pvt Ltd")
+        self.assertEqual(self.row("p3", "Adoni").operator, "")                            # same as agency
+        # every other site carried forward unchanged
+        self.assertAlmostEqual(self.row("p1", "Kadapa").cum, 37090.29, places=2)
+
+    def test_missing_day_warning(self):
+        self.up(self.sheet("23 Nov 2026", {}))
+        j = self.up(self.sheet("26 Nov 2026", {}))
+        notes = " ".join(j["results"][0].get("notes", []))
+        self.assertIn("24 Nov", notes)
+        self.assertIn("25 Nov", notes)
+
+    def test_cumulative_in_a_later_sheet_is_only_compared(self):
+        self.up(self.sheet("23 Nov 2026", {("Phase 3", "Rajahmundry"): 100}))
+        j = self.up(self.sheet("24 Nov 2026", {}, cum=True, cum_override={("Phase 3", "Rajahmundry"): "9999"}))
+        self.assertIn("differs", " ".join(j["results"][0]["notes"]))
+        self.assertAlmostEqual(self.row("p3", "Rajahmundry").cum, 7221.17, places=2)    # the app's figure is kept
+        rows = list(csv.reader(io.StringIO(self.c.get("/rdf/api/master.csv?date=2026-11-24").data.decode())))
+        self.assertIn("Cumulative in your sheet (MT)", rows[0])
+        raj = next(r for r in rows if r[0] == "Phase 3" and r[3] == "Rajahmundry")
+        self.assertEqual(raj[-2:], ["9999.00", f"{9999 - 7221.17:.2f}"])
+        self.assertEqual(raj[2], "Green Ops Pvt Ltd")
+        # as-of download for an earlier day
+        old = list(csv.reader(io.StringIO(self.c.get("/rdf/api/master.csv?date=2026-11-23").data.decode())))
+        self.assertIn("Disposed on 23 Nov 2026 (MT)", old[0])
+        self.assertNotIn("Cumulative in your sheet (MT)", old[0])
+
+    def test_site_id_keeps_a_renamed_site(self):
+        self.up(self.sheet("23 Nov 2026", {("Phase 3", "Rajahmundry"): 100}, ids=True))
+        self.up(self.sheet("24 Nov 2026", {("Phase 3", "Rajahmundry"): 10}, ids=True,
+                           rename=(("Phase 3", "Rajahmundry"), "Rajamahendravaram")))
+        self.assertAlmostEqual(self.row("p3", "Rajamahendravaram").cum, 7121.17 + 110, places=2)
