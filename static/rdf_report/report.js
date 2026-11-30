@@ -43,7 +43,7 @@
   }
 
   // ---------------------------------------------------------------- tabs
-  var TABS = ["overview", "agencies", "sites", "range", "report"];
+  var TABS = ["overview", "agencies", "sites", "range", "completion", "report"];
   function showTab(name, push) {
     if (TABS.indexOf(name) < 0) name = "overview";
     state.tab = name;
@@ -137,6 +137,7 @@
     });
     showTab(state.tab, false);
     applySites();
+    renderCompletion();
   }
   function postJSON(url, body) {
     body.phase = phase;
@@ -159,6 +160,101 @@
     });
   }
   function closeDetail() { detailStack = []; if (detailDlg.close) { if (detailDlg.open) detailDlg.close(); } else detailDlg.removeAttribute("open"); }
+
+  // ---------------------------------------------------------------- completion (website only)
+  // Pending RDF = minimum RDF % x measured MSW - RDF disposed (never below 0); projected date = report day +
+  // pending / last-7-day pace. Groups add their sites' pending and pace.
+  var PCT_KEY = "rdf_min_pct";
+  function nfmt(v) { return (Math.round(v * 100) / 100).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+  function addDays(iso, n) { var d = new Date(iso + "T00:00:00"); d.setDate(d.getDate() + n); return d; }
+  function dlabel(d) { return d.getDate() + " " + d.toLocaleString("en-GB", { month: "short" }) + " " + d.getFullYear(); }
+  function project(pending, pace, data) {
+    if (pending <= 0.005) return { text: "done", cls: "good", v: -1 };
+    if (pace <= 0) return { text: "no dispatch in 7 days", cls: "bad", v: 1e9 };
+    var days = Math.ceil(pending / pace), d = addDays(data.rep, days), late = d > new Date(data.target + "T00:00:00");
+    return { text: dlabel(d), cls: late ? "bad" : "good", v: days };
+  }
+  function table(box, head, rows, numFrom) {
+    box.textContent = "";
+    var t = el("table", "tbl"), th = el("thead"), tr = el("tr"), tb = el("tbody");
+    head.forEach(function (h, i) { var c = el("th", i >= numFrom ? "n" : null, h); tr.appendChild(c); });
+    th.appendChild(tr); t.appendChild(th);
+    rows.forEach(function (r) {
+      var row = el("tr", r.cls || null);
+      r.cells.forEach(function (c, i) {
+        var td = el("td", (i >= numFrom ? "n " : "") + (c && c.cls ? c.cls : ""), c && c.text != null ? c.text : c);
+        row.appendChild(td);
+      });
+      tb.appendChild(row);
+    });
+    t.appendChild(tb); box.appendChild(t);
+  }
+  function renderCompletion() {
+    var node = $("rdf-completion"), inp = $("comp-pct");
+    if (!node || !inp) return;
+    var data = JSON.parse(node.textContent || "null");
+    if (!data) return;
+    var saved = null;
+    try { saved = localStorage.getItem(PCT_KEY); } catch (e) { /* private mode */ }
+    if (saved && document.activeElement !== inp) inp.value = saved;
+    var p = Math.min(100, Math.max(0.1, parseFloat(inp.value) || 8)) / 100;
+    var rows = data.rows.filter(function (r) { return data.phase === "all" || r.ph === data.phase; });
+    rows.forEach(function (r) {
+      r.exp = r.aw * p; r.pend = Math.max(0, r.exp - r.cum); r.done = Math.min(r.cum, r.exp); r.proj = project(r.pend, r.pace, data);
+    });
+    function agg(rs) {
+      var o = { exp: 0, done: 0, pend: 0, pace: 0, cum: 0, n: {} };
+      rs.forEach(function (r) { o.exp += r.exp; o.done += r.done; o.pend += r.pend; o.pace += r.pace; o.cum += r.cum; o.n[r.key + "|" + r.ph] = 1; });
+      o.sites = Object.keys(o.n).length; o.proj = project(o.pend, o.pace, data);
+      o.pct = o.exp > 0 ? Math.round(o.done * 100 / o.exp) + "%" : "—";
+      return o;
+    }
+    var all = agg(rows), pctLabel = (p * 100).toFixed(p * 100 % 1 ? 1 : 0) + "%";
+    var tiles = $("comp-tiles");
+    tiles.textContent = "";
+    [["Expected RDF at " + pctLabel + " (MT)", nfmt(all.exp)], ["RDF disposed towards it (MT)", nfmt(all.done) + " · " + all.pct],
+     ["RDF pending (MT)", nfmt(all.pend)], ["Pace, last 7 days (MT a day)", nfmt(all.pace)],
+     ["Projected clear date", all.proj.text, all.proj.cls], ["Target", data.target_label]].forEach(function (t, i) {
+      var d = el("div", "tile"), v = el("span", "tile__v " + (t[2] || ""), t[1]);
+      d.appendChild(el("span", "tile__l", t[0])); d.appendChild(v); tiles.appendChild(d);
+    });
+    var H = ["Sites", "Expected RDF (MT)", "Disposed (MT)", "% of RDF", "Pending (MT)", "Pace (MT/day)", "Projected"];
+    function grow(label, rs, extra) {
+      var o = agg(rs);
+      return { cells: [label].concat(extra || []).concat([String(o.sites), nfmt(o.exp), nfmt(o.done), o.pct, nfmt(o.pend), nfmt(o.pace),
+        { text: o.proj.text, cls: o.proj.cls }]) };
+    }
+    var phBox = $("comp-phase");
+    if (data.phase === "all") {
+      $("comp-phase-h").textContent = "By phase";
+      table(phBox, ["Phase"].concat(H), data.order.filter(function (k) { return rows.some(function (r) { return r.ph === k; }); })
+        .map(function (k) { return grow(rows.filter(function (r) { return r.ph === k; })[0].pl, rows.filter(function (r) { return r.ph === k; })); })
+        .concat([Object.assign(grow("All phases", rows), { cls: "is-band" })]), 1);
+    } else {
+      $("comp-phase-h").textContent = "By agency · " + data.phase_label;
+      var ags = {}; rows.forEach(function (r) { (ags[r.ag] = ags[r.ag] || []).push(r); });
+      table(phBox, ["Agency"].concat(H), Object.keys(ags).sort().map(function (a) { return grow(a, ags[a]); })
+        .concat([Object.assign(grow(data.phase_label + " total", rows), { cls: "is-band" })]), 1);
+    }
+    var ops = {}; rows.forEach(function (r) { (ops[r.op] = ops[r.op] || []).push(r); });
+    table($("comp-op"), ["Operator", "For agency"].concat(H), Object.keys(ops).sort(function (a, b) { return agg(ops[b]).pend - agg(ops[a]).pend; })
+      .map(function (o) {
+        var ag = ops[o].map(function (r) { return r.ag; }).filter(function (v, i, a) { return a.indexOf(v) === i; }).join(", ");
+        return grow(o, ops[o], [ag === o ? "Agency" : ag]);
+      }), 2);
+    var close = rows.filter(function (r) { return r.pend > 0.005; }).sort(function (a, b) { return a.pend - b.pend; }).slice(0, 10);
+    table($("comp-close"), ["Site", "Phase", "Pending (MT)", "Pace (MT/day)", "Projected"], close.map(function (r) {
+      return { cells: [r.site + " · " + r.ag, r.pl, nfmt(r.pend), nfmt(r.pace), { text: r.proj.text, cls: r.proj.cls }] };
+    }), 2);
+    var q = ($("comp-search").value || "").trim().toLowerCase();
+    var list = rows.filter(function (r) { return !q || (r.site + " " + r.ag + " " + r.op).toLowerCase().indexOf(q) >= 0; })
+      .sort(function (a, b) { return b.proj.v - a.proj.v || b.pend - a.pend; });
+    table($("comp-sites"), ["Site", "Phase", "Agency", "Operated by", "Measured MSW (MT)", "Expected RDF (MT)", "Disposed (MT)", "% of RDF", "Pending (MT)", "Pace (MT/day)", "Projected"],
+      list.map(function (r) {
+        return { cells: [r.site, r.pl, r.ag, r.op === r.ag ? "Agency" : r.op, nfmt(r.aw), nfmt(r.exp), nfmt(r.cum),
+          r.exp > 0 ? Math.round(r.done * 100 / r.exp) + "%" : "—", nfmt(r.pend), nfmt(r.pace), { text: r.proj.text, cls: r.proj.cls }] };
+      }), 4);
+  }
 
   // ---------------------------------------------------------------- quick edit
   var NUM = ["today", "cum", "bal"], FIELDS = ["site", "agency", "phase"].concat(NUM);
@@ -381,6 +477,8 @@
     }
   });
   document.addEventListener("input", function (e) {
+    if (e.target.id === "comp-pct") { try { localStorage.setItem(PCT_KEY, e.target.value); } catch (x) { /* private mode */ } renderCompletion(); return; }
+    if (e.target.id === "comp-search") { renderCompletion(); return; }
     if (e.target.id === "site-search") { state.q = e.target.value; applySites(); }
   });
   $("range-form").addEventListener("change", runRange);
@@ -422,4 +520,5 @@
 
   showTab(location.hash.slice(1) || "overview", false);
   applySites();
+  renderCompletion();
 })();

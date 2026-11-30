@@ -164,10 +164,40 @@ def _views(phase: str) -> dict:
     phases = [{"code": k, "label": lbl, "count": counts.get(k, 0)} for k, lbl in rdf_master.PHASES]
     if counts.get("un"):
         phases.append({"code": "un", "label": rdf_master.PHASE_LABEL["un"], "count": counts["un"]})
+    try:
+        comp = _completion(hist, b, phase)
+    except Exception:
+        logger.exception("rdf_report: could not build the completion data")
+        comp = None
     return {"r": r, "d": rdf_dashboard.build(v, _extras(phase), others), "g": rdf_dashboard.date_range(v, start, last),
+            "comp": comp,
             "load_error": err, "range_min": first.isoformat(), "range_max": last.isoformat(),
             "range_from": start.isoformat(), "range_to": last.isoformat(), "phase": phase, "phases": phases,
             "unassigned": counts.get("un", 0), "phase_options": [p for p in phases if p["code"] not in ("all", "un")]}
+
+
+def _completion(hist, b, phase: str) -> dict | None:
+    """Data for the Completion tab (website only): every site of every phase on the latest day with its
+    measured MSW, cumulative RDF and last-7-day pace. The page works out pending RDF and projected dates
+    for the minimum RDF % typed in (default 8%), so changing it needs no reload."""
+    if not hist:
+        return None
+    allv = rdf_master.view(hist, "all", b)
+    series = rdf_dashboard._series(allv)
+    rep_d = hist[-1].date
+    rows = []
+    for s in allv[-1].sites:
+        if s.phase not in rdf_master.PHASE_ORDER or s.phase == "un":
+            continue
+        ss = series.get(s.sid)
+        pace = rdf_dashboard._pace(ss.days, rep_d, 7) if ss else 0.0
+        rows.append({"ph": s.phase, "pl": rdf_master.PHASE_LABEL.get(s.phase, s.phase), "ag": s.agency,
+                     "op": s.operator or s.agency, "site": s.base or s.site, "key": (s.key or s.site).lower(),
+                     "aw": round(s.awarded, 2), "cum": round(s.cum, 2), "pace": round(pace, 2)})
+    dl = rdf_report._deadline()
+    return {"rep": rep_d.isoformat(), "target": dl.isoformat(), "target_label": f"{dl.day} {dl:%b %Y}",
+            "phase": phase, "phase_label": rdf_master.PHASE_LABEL.get(phase, ""), "rows": rows,
+            "order": [k for k in rdf_master.PHASE_ORDER if k != "un"]}
 
 
 def _pdf_url(r: dict, phase: str = "all") -> str:

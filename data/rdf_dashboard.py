@@ -62,6 +62,7 @@ class SiteSeries:
     tracked: bool = True
     phase: str = ""
     base: str = ""
+    operator: str = ""
     days: dict[date, tuple[float, float, float]] = field(default_factory=dict)   # d -> (today, cum, bal)
 
     def at(self, d: date):
@@ -91,7 +92,7 @@ def _series(hist: list[Tracker]) -> dict[str, SiteSeries]:
             k = _k(s)
             ss = out.get(k) or out.setdefault(k, SiteSeries(k, s.agency, s.site, s.tracked))
             ss.agency, ss.site, ss.tracked = s.agency, s.site, s.tracked     # latest day's naming wins
-            ss.phase, ss.base = s.phase, s.base or s.site
+            ss.phase, ss.base, ss.operator = s.phase, s.base or s.site, s.operator
             ss.days[t.date] = (s.today, s.cum, s.bal)
     return out
 
@@ -300,7 +301,7 @@ def build(hist: list[Tracker], extra_agencies: list[str] | None = None, others: 
                 "key": ss.key, "agency": ss.agency, "short": agency_short(ss.agency), "site": ss.site,
                 "today": today, "cum": cum, "bal": 0.0, "pct": None, "pace": 0.0, "last": None, "idle": None,
                 "status": "Not tracked", "tags": [], "finish": None, "leftover": 0.0, "need": 0.0, "tracked": False,
-                "sid": ss.key, "count_key": keys.get(ss.key, ss.site.lower()), "phase": ss.phase, "base": ss.base,
+                "sid": ss.key, "count_key": keys.get(ss.key, ss.site.lower()), "phase": ss.phase, "base": ss.base, "operator": ss.operator,
             })
             continue
         pace = _pace(ss.days, rep, PACE_WINDOW)
@@ -326,7 +327,7 @@ def build(hist: list[Tracker], extra_agencies: list[str] | None = None, others: 
             "today": today, "cum": cum, "bal": bal, "pct": _pct(cum, bal), "pace": pace,
             "last": last, "idle": idle, "status": status, "tags": tags, "finish": fin,
             "leftover": leftover, "need": bal / days_left if bal > 0 else 0.0, "tracked": True,
-            "sid": ss.key, "count_key": keys.get(ss.key, ss.site.lower()), "phase": ss.phase, "base": ss.base,
+            "sid": ss.key, "count_key": keys.get(ss.key, ss.site.lower()), "phase": ss.phase, "base": ss.base, "operator": ss.operator,
         })
 
     # ---- agencies (fixed order: most RDF handled first; colour by fixed slot) ----
@@ -344,7 +345,9 @@ def build(hist: list[Tracker], extra_agencies: list[str] | None = None, others: 
         cum = sum(s["cum"] for s in mine)
         cum_t = sum(s["cum"] for s in mt)
         bal = sum(s["bal"] for s in mt)
-        pace = _pace(pts, rep, PACE_WINDOW) if pts else 0.0
+        # Sum of the sites' own paces: a site that joins the tracker (e.g. the 22 Nov switch to the master sheet)
+        # must not count its existing total as disposal in the window.
+        pace = sum(s["pace"] for s in mt)
         # Straight line from the first day on file to 100% on the deadline.
         if pts and d0 in pts:
             c0, b0 = pts[d0][1], pts[d0][2]
@@ -374,8 +377,7 @@ def build(hist: list[Tracker], extra_agencies: list[str] | None = None, others: 
     tot_cum = sum(s["cum"] for s in sites)
     tot_cum_t = sum(s["cum"] for s in trk)
     tot_bal = sum(s["bal"] for s in trk)
-    proj_pts = _agency_points([ss for ss in current if ss.tracked])
-    pace_all = _pace(proj_pts, rep, PACE_WINDOW)
+    pace_all = sum(s["pace"] for s in trk)
     fin_all = _finish(tot_bal, pace_all, rep)
     lists = {
         "Active": [s for s in sites if s["status"] == "Active"],
@@ -399,7 +401,7 @@ def build(hist: list[Tracker], extra_agencies: list[str] | None = None, others: 
         return {
             "sid": s["sid"], "tracked": t, "today_raw": f"{s['today']:.2f}", "cum_raw": f"{s['cum']:.2f}",
             "bal_raw": f"{s['bal']:.2f}", "agency_full": s["agency"], "site_name": s["base"], "phase": s["phase"],
-            "site_key": s["count_key"],
+            "site_key": s["count_key"], "operator": s.get("operator") or "Agency",
             "site": s["site"], "agency": s["short"], "color": s["color"], "tags": tags, "filters": " ".join(filters),
             "today": fmt(s["today"]), "today_v": s["today"], "pace_v": s["pace"],
             "cum": fmt(s["cum"]), "cum_v": s["cum"], "bal": fmt(s["bal"]) if t else "—", "bal_v": s["bal"] if t else -1,

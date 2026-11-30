@@ -354,3 +354,30 @@ dialog.panel--detail { width: min(920px, calc(100vw - 24px)); }
 .pdfview { display: flex; flex-direction: column; gap: 10px; }
 .pdfview__bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 14px; }
 .pdfview__frame { width: 100%; height: calc(100vh - 220px); min-height: 640px; border: 1px solid var(--ink-200); border-radius: var(--radius-md); background: #fff; }
+
+/* ---------------- Tiles: one green family, a tint + accent each; alternate-row shading ---------------- */
+.tiles .tile:not(.tile--hero) { border: 0; border-left: 4px solid var(--acc, var(--green-700)); background: var(--tint, var(--green-050)); }
+.tiles .tile:nth-child(2) { --tint: #EEF7F1; --acc: #0F7A3E; }
+.tiles .tile:nth-child(3) { --tint: #E6F4EC; --acc: #0FA14E; }
+.tiles .tile:nth-child(4) { --tint: #EAF3EE; --acc: #2F6B4A; }
+.tiles .tile:nth-child(5) { --tint: #E2F3E8; --acc: #17B45C; }
+.tiles .tile:nth-child(6) { --tint: #F0F7F2; --acc: #57C97F; }
+.chips--big .stat:nth-child(1) { background: #EEF7F1; } .chips--big .stat:nth-child(2) { background: #FBF1EF; }
+.chips--big .stat:nth-child(3) { background: #EEF4FB; } .chips--big .stat:nth-child(4) { background: #FCF5EA; }
+.chips--big .stat:nth-child(5) { background: #F3F5F4; }
+.tbl tbody tr:nth-child(even) > td { background: #F5F9F6; }
+.tbl tbody tr:hover > td { background: #E9F4ED; }
+.tbl tbody tr.is-band > td { background: var(--green-100); font-weight: 700; }
+
+/* ---------------- Completion tab ---------------- */
+.comp-controls { display: flex; justify-content: space-between; gap: 16px; align-items: center; flex-wrap: wrap; }
+.comp-controls h2 { margin: 0 0 4px; }
+.comp-controls p { margin: 0; max-width: 760px; }
+.comp-pct { display: inline-flex; align-items: center; gap: 8px; font-size: 15px; color: var(--ink-700); white-space: nowrap; }
+.comp-pct input { width: 76px; font: inherit; font-size: 18px; padding: 6px 8px; border: 1px solid var(--green-600); border-radius: 8px; text-align: right; color: var(--green-900); }
+.tiles--comp { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.tiles--comp .tile:nth-child(1) { --tint: #EEF7F1; --acc: #0B3D22; }
+.tiles--comp .tile { border: 0; border-left: 4px solid var(--acc, var(--green-700)); background: var(--tint, var(--green-050)); }
+.tiles--comp .tile .tile__v { font-size: 24px; }
+.tiles--comp .tile__v.bad { color: var(--red-600); } .tiles--comp .tile__v.good { color: var(--green-700); }
+@media (max-width: 900px) { .tiles--comp { grid-template-columns: 1fr 1fr; } }

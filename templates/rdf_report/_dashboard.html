@@ -150,7 +150,7 @@
     <p class="muted small">{{ c.unique }} unique site{{ 's' if c.unique != 1 }}{% if c.sites != c.unique %} ({{ c.sites }} rows: some sites have more than one agency or award){% endif %}. The pencil edits a site; changes show in the gear panel and can be undone.</p>
     <div class="scroll-x"><table class="tbl tbl--sort" id="site-table">
       <thead><tr>
-        <th data-sort="site">Site</th><th data-sort="agency">Agency</th><th>Status</th>
+        <th data-sort="site">Site</th><th data-sort="agency">Agency</th><th>Operated by</th><th>Status</th>
         <th class="n" data-sort="today">Today</th><th class="n" data-sort="pace">7-day pace</th>
         <th class="n" data-sort="cum">To date</th><th class="n" data-sort="bal">Left</th><th class="n" data-sort="pct">Done</th>
         <th class="n" data-sort="last">Last sent</th><th class="n" data-sort="finish">Projected finish</th><th><span class="sr-only">Edit</span></th>
@@ -162,6 +162,7 @@
           data-v-pct="{{ s.pct_v }}" data-v-last="{{ s.last_v }}" data-v-finish="{{ s.finish_v }}">
         <td class="c9"><button type="button" class="link link--name" data-detail="site" data-key="{{ s.site_key }}" title="{{ s.site }} in every phase">{{ s.site }}</button></td>
         <td><i class="sq" style="background:{{ s.color }}"></i><button type="button" class="link link--name" data-detail="agency" data-key="{{ s.agency_full }}" title="{{ s.agency_full }} in every phase">{{ s.agency }}</button></td>
+        <td class="muted small">{{ s.operator }}</td>
         <td>{% for label, kind in s.tags %}<span class="tag tag--{{ kind }}">{{ label }}</span>{% endfor %}</td>
         <td class="n {{ 'good b' if s.today_v > 0 else 'muted' }}">{{ s.today }}</td>
         <td class="n">{{ s.pace }}</td><td class="n good">{{ s.cum }}</td><td class="n b">{{ s.bal }}</td><td class="n">{{ s.pct }}</td>
@@ -182,5 +183,26 @@
       <span><i class="sq" style="background:#E4F6E9"></i><i class="sq" style="background:#BFEBC9"></i><i class="sq" style="background:#57C97F"></i><i class="sq" style="background:#0FA14E"></i><i class="sq" style="background:#0E5230"></i>more MT</span></div>
     <div class="scroll-x heat">{{ d.heatmap | safe }}</div>
   </div>
+</section>
+
+{# ---------------- Completion (website only: never in the PDF) ---------------- #}
+<section class="tabpanel" data-panel="completion" aria-label="Completion" hidden>
+  <div class="card comp-controls">
+    <div>
+      <h2>When will the RDF be cleared?</h2>
+      <p class="muted small">Each site is expected to yield at least the minimum RDF share of its measured MSW. Pending RDF = that share − RDF disposed so far.
+        Projected dates use each site's pace over the last 7 days. This setting and these figures appear only here, never in the PDF.</p>
+    </div>
+    <label class="comp-pct">Minimum RDF <input type="number" id="comp-pct" min="1" max="100" step="0.5" value="8"> % of measured MSW</label>
+  </div>
+  <div class="tiles tiles--comp" id="comp-tiles"></div>
+  <div class="card"><div class="card__head"><h2 id="comp-phase-h">By phase</h2></div><div class="scroll-x" id="comp-phase"></div></div>
+  <div class="card"><div class="card__head"><h2>Closest to reclaim</h2><span class="muted small">the 10 sites with the least RDF pending</span></div><div class="scroll-x" id="comp-close"></div></div>
+  <div class="card"><div class="card__head"><h2>By operator</h2></div><div class="scroll-x" id="comp-op"></div></div>
+  <div class="card">
+    <div class="card__head"><h2>Every site</h2><input type="search" class="search" id="comp-search" placeholder="Search site, agency or operator" aria-label="Search sites"></div>
+    <div class="scroll-x" id="comp-sites"></div>
+  </div>
+  <script type="application/json" id="rdf-completion">{{ comp | tojson }}</script>
 </section>
 {% endif %}
