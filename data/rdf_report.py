@@ -19,7 +19,7 @@ from html import escape
 
 from data.rdf_tracker import SiteDay, Tracker
 
-DEADLINE = os.environ.get("RDF_DEADLINE", "2026-11-15")
+DEADLINE = os.environ.get("RDF_DEADLINE", "2026-12-31")   # target: all RDF cleared by 31 Dec 2026
 PACE_DAYS = int(os.environ.get("RDF_PACE_DAYS", "3"))
 RECLAIM_COUNT = int(os.environ.get("RDF_RECLAIM_COUNT", "10"))
 # Agencies that get a row even before they appear in a tracker.
@@ -77,7 +77,7 @@ def _deadline() -> date:
     try:
         return date.fromisoformat(DEADLINE)
     except ValueError:
-        return date(2026, 11, 15)
+        return date(2026, 12, 31)
 
 
 def _pct(c: float, b: float) -> float:
@@ -147,7 +147,7 @@ def chart_marks(pts: list[Point], dl: date) -> list[tuple]:
     ("path", [(x, y), ...], stroke, width, dash)   dash "" or "6 4"
     ("dot", cx, cy, r, fill, ring)
     ("text", x, y, s, fill, anchor, bold)          y is the baseline, 11px
-    Colours are CSS vars (var(--green-700)); rdf_report_pdf maps them to hex.
+    Colours are CSS vars (var(--green-700)) for the web chart.
     """
     if not pts:
         return []

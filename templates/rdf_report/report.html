@@ -39,7 +39,7 @@
     <button type="button" role="tab" class="tab" data-tab="agencies" aria-selected="false">Agencies</button>
     <button type="button" role="tab" class="tab" data-tab="sites" aria-selected="false">Sites</button>
     <button type="button" role="tab" class="tab" data-tab="range" aria-selected="false">Date range</button>
-    <button type="button" role="tab" class="tab" data-tab="report" aria-selected="false">Report <small>PDF view</small></button>
+    <button type="button" role="tab" class="tab" data-tab="report" aria-selected="false">Report <small>PDF</small></button>
   </nav>
 
   <div class="dash" id="dash-slot">{% include "rdf_report/_dashboard.html" %}</div>
@@ -59,7 +59,7 @@
   </section>
 
   <section class="tabpanel tabpanel--report" data-panel="report" aria-label="Report (PDF view)" hidden>
-    <div id="sheet-slot" class="sheet-slot">{% include "rdf_report/_sheet.html" %}</div>
+    <div id="sheet-slot" class="sheet-slot">{% include "rdf_report/_pdfview.html" %}</div>
   </section>
 </div>
 

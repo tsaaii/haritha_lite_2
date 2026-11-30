@@ -88,7 +88,7 @@ class SignIn(Base):
         r = sign_in(self.c)
         self.assertEqual((r.status_code, r.location), (302, "/rdf/"))
         r = self.c.get("/rdf/")
-        self.assertIn(b"RDF disposal report", r.data)
+        self.assertIn(b"Daily RDF Disposal Tracker", r.data)
         self.assertIn(b"12 Oct 2026", r.data)
 
     def test_wrong_captcha_never_checks_pin(self):
@@ -140,9 +140,9 @@ class Upload(Base):
         self.assertTrue(j["ok"])
         self.assertEqual(j["results"][0]["date"], "2026-10-13")
         self.assertIn("13 Oct 2026", j["sheet_html"])
-        self.assertIn("1,422.66", j["sheet_html"])
+        self.assertIn("/rdf/report.pdf", j["sheet_html"])                     # Report tab shows the PDF
         # named for the day it is downloaded (IST), not the sheet's date
-        self.assertEqual(j["pdf_name"], f"Daily_RDF_tracker_All-phases_{config.today_ist():%d-%m-%Y}.pdf")
+        self.assertEqual(j["pdf_name"], f"Daily_RDF_tracker_{config.today_ist():%d-%m-%Y}.pdf")
         # Coastline's work before Phase 3 (Eluru, Machilipatnam) is Tharuni's (user rule, 19 Nov 2026).
         self.assertIn("2. Tharuni sent RDF from Eluru, Kadapa, Kakinada, Machilipatnam, Srikakulam and Vizianagaram sites.", j["gist"])
 
@@ -152,9 +152,10 @@ class Upload(Base):
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.mimetype, "application/pdf")
         self.assertTrue(r.data.startswith(b"%PDF-"))
-        self.assertIn(f'filename="Daily_RDF_tracker_All-phases_{config.today_ist():%d-%m-%Y}.pdf"', r.headers["Content-Disposition"])
+        self.assertIn(f'attachment; filename="Daily_RDF_tracker_{config.today_ist():%d-%m-%Y}.pdf"', r.headers["Content-Disposition"])
         r = self.c.get("/rdf/report.pdf?phase=p3")
-        self.assertIn(f'filename="Daily_RDF_tracker_Phase-3_{config.today_ist():%d-%m-%Y}.pdf"', r.headers["Content-Disposition"])
+        r = self.c.get("/rdf/report.pdf?inline=1")                             # one report for all phases
+        self.assertTrue(r.headers["Content-Disposition"].startswith("inline;"))
 
     def test_not_a_tracker(self):
         bad = os.path.join(TMP, "store", "bad.csv")
@@ -478,9 +479,9 @@ class PhasesAndEdits(Base):
         page = self.c.get("/rdf/").data.decode()
         for label in ("All phases", "Phase 3", "Phase 2", "Phase 1 – 15%", "Phase 1", "Old"):
             self.assertIn(label, page)
-        self.assertIn("RDF disposal report · All phases", page)
+        self.assertIn("<title>RDF disposal dashboard · All phases", page)
         p3 = self.c.get("/rdf/?phase=p3").data.decode()
-        self.assertIn("RDF disposal report · Phase 3", p3)
+        self.assertIn("<title>RDF disposal dashboard · Phase 3", p3)
         self.assertIn('aria-current="page">Phase 3', p3)
         old = self.c.get("/rdf/?phase=old").data.decode()
         # Only the sites in the daily upload are listed; the rest is one "Other sites" total.
@@ -693,11 +694,9 @@ class AgencyPhaseRows(Base):
 
     def test_sheet_and_pdf_layout(self):
         page = self.c.get("/rdf/?phase=p3").data.decode()
-        self.assertIn("Disposals done today under Phase 1", page)
-        self.assertNotIn("Source: daily RDF tracker", page)
-        self.assertNotIn("grouped by agency. Today =", page)
-        self.assertIn("rdf_report/sac-logo.png", page)
-        self.assertEqual(self.c.get("/static/rdf_report/sac-logo.png").status_code, 200)
+        self.assertIn('class="pdfview__frame"', page)                         # Report tab = the PDF
+        for logo in ("sac-logo.png", "ap-emblem.png"):
+            self.assertEqual(self.c.get("/static/rdf_report/" + logo).status_code, 200)
         pdf = self.c.get("/rdf/report.pdf?phase=p3")
         self.assertEqual(pdf.status_code, 200)
         self.assertTrue(pdf.data.startswith(b"%PDF-"))
@@ -817,3 +816,36 @@ class DailyOnly(Base):
         self.up(self.sheet("24 Nov 2026", {("Phase 3", "Rajahmundry"): 10}, ids=True,
                            rename=(("Phase 3", "Rajahmundry"), "Rajamahendravaram")))
         self.assertAlmostEqual(self.row("p3", "Rajamahendravaram").cum, 7121.17 + 110, places=2)
+
+
+class TrackerPdf(Base):
+    """Daily RDF Disposal Tracker PDF (data/rdf_tracker_pdf.py), on the user's 22 Nov sheet."""
+
+    def setUp(self):
+        super().setUp()
+        sign_in(self.c)
+        with open(ALL2211, "rb") as f:
+            self.c.post("/rdf/api/upload", headers=XRW, content_type="multipart/form-data",
+                        data={"files": (io.BytesIO(f.read()), "ALL_PHASE_RDF_-_2311.csv")})
+
+    def test_figures(self):
+        from data import rdf_tracker_pdf as T
+        hist = rdf_tracker.history()
+        R = T.rows_of(rdf_master.rows_for_day(rdf_master.book(hist), hist[-1]))
+        aw, td, cm = T.tot(R)
+        self.assertAlmostEqual(td, 1976.33, places=2)
+        self.assertEqual(T.pct(cm, aw), "7.3%")
+        self.assertEqual(T.rdf(R), "58%")                                    # capped per site, then added
+        tenali = [r for r in R if r.site == "Tenali" and r.phase == "p3"]
+        self.assertEqual(T.rdf(tenali), "100%")                                # 385% uncapped
+        self.assertEqual(T.ordinal(hist[-1].date), "22nd Nov 2026")
+        self.assertEqual(T.filename(date(2026, 11, 30)), "Daily_RDF_tracker_30-11-2026.pdf")
+        zero = [r for r in R if r.cum <= 0 and r.aw > 0]
+        self.assertEqual(len(zero), 92)
+
+    def test_pdf(self):
+        r = self.c.get("/rdf/report.pdf")
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.data.startswith(b"%PDF-"))
+        self.assertIn(b"Pagella", r.data)                                     # Palatino-style font embedded
+        self.assertGreaterEqual(r.data.count(b"/Subtype /Image"), 2)           # both logos

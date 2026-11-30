@@ -41,7 +41,7 @@ from flask import Blueprint, Response, jsonify, make_response, redirect, render_
 
 import captcha
 import pins
-from data import rdf_dashboard, rdf_master, rdf_report, rdf_report_pdf, rdf_tracker
+from data import rdf_dashboard, rdf_master, rdf_report, rdf_tracker, rdf_tracker_pdf
 
 logger = logging.getLogger(__name__)
 bp = Blueprint("rdf_report", __name__, template_folder="../templates")
@@ -170,9 +170,9 @@ def _views(phase: str) -> dict:
             "unassigned": counts.get("un", 0), "phase_options": [p for p in phases if p["code"] not in ("all", "un")]}
 
 
-def _pdf_url(r: dict, phase: str) -> str:
-    # ?d= makes each day's PDF a distinct URL so nothing serves a stale cached copy.
-    return url_for("rdf_report.report_pdf", d=r["rep_iso"], phase=phase)
+def _pdf_url(r: dict, phase: str = "all") -> str:
+    # One report for all phases. ?d= makes each day's PDF a distinct URL so nothing serves a stale copy.
+    return url_for("rdf_report.report_pdf", d=r["rep_iso"])
 
 
 @bp.route(URL_PREFIX + "/")
@@ -237,11 +237,18 @@ def logout():
 def report_pdf():
     if not _signed_in():
         return redirect(url_for("rdf_report.report_view"))
-    r, err = _report(_phase())
-    if not r:
+    """The Daily RDF Disposal Tracker (all phases, data/rdf_tracker_pdf.py). ?inline=1 shows it in the page."""
+    hist, err = _load()
+    if not hist:
         return (err or "No daily trackers uploaded yet."), 404
-    resp = Response(rdf_report_pdf.build_pdf(r), mimetype="application/pdf")
-    resp.headers["Content-Disposition"] = f'attachment; filename="{rdf_report_pdf.filename(r)}"'
+    try:
+        body = rdf_tracker_pdf.build_pdf(hist)
+    except Exception:
+        logger.exception("rdf_report: could not build the PDF")
+        return "Could not build the report. Try again in a minute.", 500
+    how = "inline" if request.args.get("inline") else "attachment"
+    resp = Response(body, mimetype="application/pdf")
+    resp.headers["Content-Disposition"] = f'{how}; filename="{rdf_tracker_pdf.filename()}"'
     return _no_cache(resp)
 
 
@@ -331,12 +338,12 @@ def _sheet_payload(phase: str) -> dict:
     """Fresh report sheet + dashboard tabs HTML + where to fetch the PDF, for in-place page updates."""
     v = _views(phase)
     r = v["r"]
-    return {"sheet_html": render_template("rdf_report/_sheet.html", r=r),
+    return {"sheet_html": render_template("rdf_report/_pdfview.html", r=r, pdf_url=_pdf_url(r, phase) if r else ""),
             "dash_html": render_template("rdf_report/_dashboard.html", **v),
             "range": {"min": v["range_min"], "max": v["range_max"]},
             "rep_label": r["rep_label"] if r else "", "pdf_url": _pdf_url(r, phase) if r else "",
             "gist": r["gist"] if r else "", "gist_day": r["rep_day"] if r else "",
-            "pdf_name": rdf_report_pdf.filename(r) if r else "", "unassigned": v["unassigned"],
+            "pdf_name": rdf_tracker_pdf.filename() if r else "", "unassigned": v["unassigned"],
             "phases": v["phases"]}
 
 

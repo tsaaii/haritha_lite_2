@@ -1,0 +1,12 @@
+{# Report tab: the Daily RDF Disposal Tracker PDF itself (same file as Save as PDF). #}
+{% if not r %}
+<div class="sheet"><div class="empty">No daily sheets uploaded yet.<br>Use the gear icon above to upload the day's CSV.</div></div>
+{% else %}
+<div class="pdfview">
+  <div class="pdfview__bar">
+    <span><b>Daily RDF Disposal Tracker</b> <span class="muted">· all phases · report as of {{ r.rep_label }} · A4</span></span>
+    <a class="btn btn--secondary" href="{{ pdf_url }}&amp;inline=1" target="_blank" rel="noopener">Open in a new tab</a>
+  </div>
+  <iframe class="pdfview__frame" src="{{ pdf_url }}&amp;inline=1#view=FitH" title="Daily RDF Disposal Tracker (PDF)"></iframe>
+</div>
+{% endif %}

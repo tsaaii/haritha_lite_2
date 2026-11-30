@@ -418,10 +418,7 @@
   });
   drop.addEventListener("drop", function (e) { upload(e.dataTransfer && e.dataTransfer.files); });
 
-  // Ctrl/Cmd+P prints the Report tab (the PDF layout), whatever tab is open.
-  var before = null;
-  window.addEventListener("beforeprint", function () { before = state.tab; showTab("report", false); });
-  window.addEventListener("afterprint", function () { if (before) showTab(before, false); });
+  // Printing: use the PDF (Report tab, "Open in a new tab"), laid out for A4.
 
   showTab(location.hash.slice(1) || "overview", false);
   applySites();

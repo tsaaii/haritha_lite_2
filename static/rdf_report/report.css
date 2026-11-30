@@ -349,3 +349,8 @@ dialog.panel--detail { width: min(920px, calc(100vw - 24px)); }
 .foot { align-items: center; justify-content: flex-end; }
 .foot__logo { width: 44px; height: auto; }
 .tr--extra { background: var(--green-050); border-bottom-style: dotted; }
+
+/* ---------------- Report tab: the PDF ---------------- */
+.pdfview { display: flex; flex-direction: column; gap: 10px; }
+.pdfview__bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 14px; }
+.pdfview__frame { width: 100%; height: calc(100vh - 220px); min-height: 640px; border: 1px solid var(--ink-200); border-radius: var(--radius-md); background: #fff; }

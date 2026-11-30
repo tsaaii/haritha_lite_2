@@ -114,7 +114,7 @@ If a file isn't a tracker, the panel stays open and says why, and nothing change
 | Report sheet figures, chart (SVG + shared marks), WhatsApp gist | `data/rdf_report.py` |
 | Dashboard tabs: site groups, agency progress, projections, heatmap, date range | `data/rdf_dashboard.py` |
 | Master sheet: phases, matching rules, views, quick edits | `data/rdf_master.py`, `data/rdf_master/phase_sheet.csv` |
-| Export-ready A4 PDF (ReportLab, vector) | `data/rdf_report_pdf.py` |
+| Daily RDF Disposal Tracker PDF (A4, all phases, ReportLab, Pagella) | `data/rdf_tracker_pdf.py`, `data/fonts/` |
 | Page / sheet partial / PIN page / styles / gear panel | `templates/rdf_report/`, `static/rdf_report/` |
 | **Hardcoded history** (one sheet per day, deployed with the code) | `data/rdf_history/` |
 | Tests | `tests/test_rdf_report.py` (`python -m unittest tests.test_rdf_report -v`) |
