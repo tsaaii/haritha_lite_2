@@ -7,6 +7,10 @@ Daily RDF Disposal Tracker: the A4 PDF report for all phases (format agreed with
     4  Overview by operator       every operator across phases, a row per phase under it
     5  Disposals done on the day  every site that sent RDF on the report day
     6  Sites with no RDF yet      by agency, with each site's phase
+    7  RDF yet to be disposed     by agency: every site below 8% of its measured MSW
+
+Every page carries its own topic line under the masthead (section, then the phases / operators / agencies on
+that page; "1 of 2" when two pages would otherwise read the same), so no two pages share a header.
 
 Two percentages everywhere:
     RDF % of MSW       = RDF disposed x 100 / measured MSW
@@ -30,6 +34,7 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
 from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfgen.canvas import Canvas
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import KeepTogether, PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
@@ -167,8 +172,14 @@ def _table(data, widths, extra=(), zebra_from=1, zebra_to=None, skip=(), repeat=
     return t
 
 
+def M(p, kind: str, text: str):
+    """Tag a flowable (or a table cell) so the page it lands on names it in the topic line."""
+    p._mark = (kind, text)
+    return p
+
+
 def _section(no: int, title: str, lede: str = "") -> list:
-    out = [P(f"SECTION {no}", "secno"), Spacer(1, 1.5), P(title, "sec"), Spacer(1, 4)]
+    out = [M(P(f"SECTION {no}", "secno"), "sec", title), Spacer(1, 1.5), P(title, "sec"), Spacer(1, 4)]
     return out + ([P(lede, "lede"), Spacer(1, 8)] if lede else [Spacer(1, 4)])
 
 
@@ -252,7 +263,19 @@ def build_pdf(hist: list[Tracker], b=None) -> bytes:
         series.append((t.date, sum(s.today for s in rs), left, left / max(1, (target - t.date).days)))
 
     buf = io.BytesIO()
-    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=13 * mm, rightMargin=13 * mm, topMargin=33 * mm,
+    marks: list[tuple[int, tuple]] = []          # (page, mark) in the order flowables were drawn
+
+    class Doc(SimpleDocTemplate):
+        def afterFlowable(self, f):
+            if getattr(f, "_mark", None):
+                marks.append((self.page, f._mark))
+            for row in getattr(f, "_cellvalues", ()) or ():
+                for c in row:                    # a cell is a flowable or a tuple of them
+                    for x in (c if isinstance(c, (list, tuple)) else (c,)):
+                        if getattr(x, "_mark", None):
+                            marks.append((self.page, x._mark))
+
+    doc = Doc(buf, pagesize=A4, leftMargin=13 * mm, rightMargin=13 * mm, topMargin=39 * mm,
                             bottomMargin=16 * mm, title=f"Daily RDF Disposal Tracker · {ordinal(rep)}",
                             author="Swachha Andhra Corporation", subject="Daily RDF disposal, all phases")
     W = doc.width
@@ -333,7 +356,7 @@ def build_pdf(hist: list[Tracker], b=None) -> bytes:
         a, t_, c = tot(rs)
         data.append([P(f"{phase_label[p]} total", "tdb"), P(sites_n(rs), "tdbr"), P(fmt(a), "tdbr"), P(fmt(t_), "tdbr"),
                      P(fmt(c), "tdbr"), P(pct(c, a), "tdbr"), P(rdf(rs), "tdg")])
-        story.append(KeepTogether([P(phase_label[p], "grp"), Spacer(1, 3),
+        story.append(KeepTogether([M(P(phase_label[p], "grp"), "ph", phase_label[p]), Spacer(1, 3),
                                    _table(data, [W * f for f in (.3, .07, .15, .12, .14, .11, .11)],
                                           [("LINEABOVE", (0, -1), (-1, -1), 1, I7)], zebra_to=len(data) - 1),
                                    Spacer(1, 11)]))
@@ -353,12 +376,12 @@ def build_pdf(hist: list[Tracker], b=None) -> bytes:
                 xs = [x for x in rs if x.operator == cur]
                 a, t_, c = tot(xs)
                 bands.append(len(data))
-                data.append([P(f"Operated by {cur} · {len(xs)} site{'s' if len(xs) != 1 else ''}", "tdb"), P(fmt(a), "tdbr"),
+                data.append([M(P(f"Operated by {cur} · {len(xs)} site{'s' if len(xs) != 1 else ''}", "tdb"), "sub", cur), P(fmt(a), "tdbr"),
                              P(fmt(t_), "tdbr"), P(fmt(c), "tdbr"), P(pct(c, a), "tdbr"), P(rdf(xs), "tdg")])
             data.append([P(r.site, "sub"), P(fmt(r.aw), "tdr"),
                          P(fmt(r.today), "tdbr" if r.today > 0 else "tdr"), P(fmt(r.cum), "tdr"), P(pct(r.cum, r.aw), "tdr"),
                          P(rdf([r]), "tdg")])
-        story += [P(phase_label[p], "grp"), Spacer(1, 3),
+        story += [M(P(phase_label[p], "grp"), "ph", phase_label[p]), Spacer(1, 3),
                   _table(data, [W * f for f in (.38, .16, .13, .13, .1, .1)],
                          [("BACKGROUND", (0, i), (-1, i), BAND) for i in bands], skip=set(bands)),
                   Spacer(1, 11)]
@@ -375,7 +398,7 @@ def build_pdf(hist: list[Tracker], b=None) -> bytes:
     for op, xs in sorted(ops.items(), key=lambda kv: (-tot(kv[1])[2], kv[0].lower())):
         a, t_, c = tot(xs)
         heads.append(len(data))
-        data.append([P(op, "tdb"), P(sites_n(xs), "tdbr"), P(fmt(a), "tdbr"),
+        data.append([M(P(op, "tdb"), "sub", op), P(sites_n(xs), "tdbr"), P(fmt(a), "tdbr"),
                      P(fmt(t_), "tdbr"), P(fmt(c), "tdbr"), P(pct(c, a), "tdbr"), P(rdf(xs), "tdg")])
         for p in ORDER:
             ys = [x for x in xs if x.phase == p]
@@ -417,7 +440,7 @@ def build_pdf(hist: list[Tracker], b=None) -> bytes:
         xs = sorted(by_ag[ag], key=lambda r: (ORDER.index(r.phase), r.site.lower()))
         data = [head] + [[P(r.site, "td"), P(phase_label[r.phase], "mut"), P(fmt(r.aw), "tdr")] for r in xs]
         data.append([P(f"{len(xs)} site{'s' if len(xs) != 1 else ''}", "tdb"), "", P(fmt(sum(r.aw for r in xs)), "tdbr")])
-        title = P(f"{ag} · {len(xs)} site{'s' if len(xs) != 1 else ''} with no RDF yet", "grp")
+        title = M(P(f"{ag} · {len(xs)} site{'s' if len(xs) != 1 else ''} with no RDF yet", "grp"), "sub", ag)
         last_rule = [("LINEABOVE", (0, -1), (-1, -1), 0.8, I7)]
         if len(xs) <= 30:
             story.append(KeepTogether([title, Spacer(1, 3), _table(data, widths, last_rule, zebra_to=len(data) - 1), Spacer(1, 10)]))
@@ -447,7 +470,7 @@ def build_pdf(hist: list[Tracker], b=None) -> bytes:
                           P(fmt(r.cum), "tdr")] for r in xs]
         data.append([P(f"{len(xs)} site{'s' if len(xs) != 1 else ''}", "tdb"), "",
                      P(fmt(sum(r.aw for r in xs)), "tdbr"), P(fmt(sum(r.cum for r in xs)), "tdbr")])
-        title = P(ag, "grp")
+        title = M(P(ag, "grp"), "sub", ag)
         last_rule = [("LINEABOVE", (0, -1), (-1, -1), 0.8, I7)]
         if len(xs) <= 30:
             story.append(KeepTogether([title, Spacer(1, 3), _table(data, widths, last_rule, zebra_to=len(data) - 1), Spacer(1, 10)]))
@@ -460,5 +483,95 @@ def build_pdf(hist: list[Tracker], b=None) -> bytes:
     else:
         story.append(P("Every site has disposed its RDF.", "mut"))
 
-    doc.build(story, onFirstPage=page, onLaterPages=page)
+    doc.build(story, onFirstPage=page, onLaterPages=page, canvasmaker=_topic_canvas(marks))
     return buf.getvalue()
+
+
+# ---------------------------------------------------------------------------
+# Page topics
+# ---------------------------------------------------------------------------
+
+def _join(xs: list[str]) -> str:
+    return xs[0] if len(xs) == 1 else ", ".join(xs[:-1]) + " and " + xs[-1]
+
+
+def topics(marks: list[tuple[int, tuple]], pages: int) -> list[str]:
+    """One topic per page: its section(s), then the phases and operators/agencies it shows. Unique per page."""
+    out, cur = [], {"sec": "", "ph": "", "sub": ""}
+    by_page: dict[int, list] = {}
+    for pg, m in marks:
+        by_page.setdefault(pg, []).append(m)
+    for pg in range(1, pages + 1):
+        ms = by_page.get(pg, [])
+        secs: list[dict] = []
+        if cur["sec"] and not (ms and ms[0][0] == "sec"):       # page continues the previous page's section
+            secs.append({"t": cur["sec"], "ph": [cur["ph"]] if cur["ph"] else [], "sub": [cur["sub"]] if cur["sub"] else []})
+        for kind, text in ms:
+            if kind == "sec":
+                cur = {"sec": text, "ph": "", "sub": ""}
+                secs.append({"t": text, "ph": [], "sub": []})
+                continue
+            if not secs:
+                secs.append({"t": cur["sec"], "ph": [], "sub": []})
+            if kind == "ph":
+                cur["ph"], cur["sub"] = text, ""
+                if text not in secs[-1]["ph"]:
+                    secs[-1]["ph"].append(text)
+                secs[-1]["sub"] = []
+            else:
+                cur["sub"] = text
+                if secs[-1]["sub"][-1:] != [text]:
+                    secs[-1]["sub"].append(text)
+        if not secs:
+            out.append("")
+        elif len(secs) == 1:
+            x = secs[0]
+            parts = [x["t"]] + ([_join(x["ph"])] if x["ph"] else [])
+            if x["sub"] and len(x["ph"]) <= 1:          # operators only when the page holds a single phase
+                parts.append(x["sub"][0] if len(x["sub"]) == 1 else f"{x['sub'][0]} to {x['sub'][-1]}")
+            out.append("  ·  ".join(parts))
+        else:
+            out.append("  ·  ".join(x["t"] for x in secs))
+    seen: dict[str, int] = {}
+    for t in out:
+        seen[t] = seen.get(t, 0) + 1
+    k: dict[str, int] = {}
+    for i, t in enumerate(out):
+        if seen[t] > 1:
+            k[t] = k.get(t, 0) + 1
+            out[i] = f"{t}  ({k[t]} of {seen[t]})"
+    return out
+
+
+def _topic_canvas(marks):
+    """A canvas that holds pages back until the end, so each page's topic can be worked out from the whole report."""
+    class C(Canvas):
+        def __init__(self, *a, **kw):
+            super().__init__(*a, **kw)
+            self._pages = []
+
+        def showPage(self):
+            self._pages.append(dict(self.__dict__))
+            self._startPage()
+
+        def save(self):
+            names = topics(marks, len(self._pages))
+            PW, PH = A4
+            for i, st in enumerate(self._pages):
+                self.__dict__.update(st)
+                t = names[i]
+                if t:
+                    x0, x1, top = 13 * mm, PW - 13 * mm, PH - 29.5 * mm
+                    self.setFillColor(HEX("#EEF6F1"))
+                    self.rect(x0, top - 6.4 * mm, x1 - x0, 6.4 * mm, stroke=0, fill=1)
+                    self.setFillColor(G7)
+                    self.rect(x0, top - 6.4 * mm, 0.9 * mm, 6.4 * mm, stroke=0, fill=1)
+                    size = 9.2
+                    while size > 6.5 and pdfmetrics.stringWidth(t, FB, size) > x1 - x0 - 8 * mm:
+                        size -= 0.2
+                    self.setFont(FB, size)
+                    self.setFillColor(I9)
+                    self.drawString(x0 + 3.4 * mm, top - 4.3 * mm, t)
+                super().showPage()
+            super().save()
+    return C

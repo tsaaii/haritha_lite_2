@@ -852,3 +852,23 @@ class TrackerPdf(Base):
         self.assertTrue(r.data.startswith(b"%PDF-"))
         self.assertIn(b"Pagella", r.data)                                     # Palatino-style font embedded
         self.assertGreaterEqual(r.data.count(b"/Subtype /Image"), 2)           # both logos
+
+    def test_page_topics_unique(self):
+        from data import rdf_tracker_pdf as T
+        got = []
+        orig = T.topics
+        T.topics = lambda m, n: got.extend(orig(m, n)) or got[-n:]
+        try:
+            T.build_pdf(rdf_tracker.history())
+        finally:
+            T.topics = orig
+        self.assertGreater(len(got), 10)
+        self.assertTrue(all(got))
+        self.assertEqual(len(set(got)), len(got))                              # no two pages share a header
+        self.assertEqual(got[0], "Overall project overview")
+        self.assertTrue(any(t.startswith("RDF disposed per site  ·  Phase 3") for t in got))
+
+    def test_topics_logic(self):
+        from data.rdf_tracker_pdf import topics
+        m = [(1, ("sec", "A")), (2, ("sec", "B")), (2, ("sub", "X")), (3, ("sub", "Y")), (4, ("sub", "Y"))]
+        self.assertEqual(topics(m, 5), ["A", "B  ·  X", "B  ·  X to Y", "B  ·  Y  (1 of 2)", "B  ·  Y  (2 of 2)"])
