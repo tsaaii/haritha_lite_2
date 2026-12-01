@@ -842,6 +842,9 @@ class TrackerPdf(Base):
         self.assertEqual(T.filename(date(2026, 11, 30)), "Daily_RDF_tracker_30-11-2026.pdf")
         zero = [r for r in R if r.cum <= 0 and r.aw > 0]
         self.assertEqual(len(zero), 92)
+        left = [r for r in R if r.aw > 0 and r.cum < r.aw * T.MIN_RDF]      # section 7: below 8% of MSW
+        self.assertEqual(len(left), 193)
+        self.assertTrue(all(r.cum < r.aw * 0.08 for r in left))
 
     def test_pdf(self):
         r = self.c.get("/rdf/report.pdf")

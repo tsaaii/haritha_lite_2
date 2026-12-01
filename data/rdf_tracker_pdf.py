@@ -426,13 +426,43 @@ def build_pdf(hist: list[Tracker], b=None) -> bytes:
         if len(xs) <= 30:
             story.append(KeepTogether([title, Spacer(1, 3), _table(data, widths, last_rule, zebra_to=len(data) - 1), Spacer(1, 10)]))
         else:
-            story += [KeepTogether([title, Spacer(1, 3), _table(data[:8], widths)]),
-                      _table([head] + data[8:], widths, last_rule, zebra_to=len(data) - 8), Spacer(1, 10)]
+            title.keepWithNext = True          # one table; its header repeats only on a new page
+            story += [title, Spacer(1, 3), _table(data, widths, last_rule, zebra_to=len(data) - 1), Spacer(1, 10)]
     if zero:
         story.append(P(f"All agencies: {len(zero)} sites, {fmt(sum(r.aw for r in zero))} MT of measured MSW with no RDF "
                        "disposed yet.", "total"))
     else:
         story.append(P("Every site has disposed some RDF.", "mut"))
+
+    # 7 ---------------------------------------------------------------------
+    # "Yet to be disposed": the site has not yet disposed its 8% RDF share of measured MSW (% of RDF disposed < 100%).
+    left = [r for r in R if r.aw > 0 and r.cum < r.aw * MIN_RDF]
+    story.append(PageBreak())
+    story += _section(7, "Sites where RDF is yet to be disposed",
+                      "Every site that has not yet disposed 8% of its measured MSW as RDF, by agency.")
+    by_ag = {}
+    for r in left:
+        by_ag.setdefault(r.agency, []).append(r)
+    widths = [W * f for f in (.4, .2, .2, .2)]
+    head = [P("Site", "th"), P("Phase", "th"), P(H_MSW, "thr"), P("RDF disposed\n(MT)", "thr")]
+    for ag in sorted(by_ag, key=lambda k: (-len(by_ag[k]), k.lower())):
+        xs = sorted(by_ag[ag], key=lambda r: (ORDER.index(r.phase), r.site.lower()))
+        data = [head] + [[P(r.site, "td"), P(phase_label[r.phase], "mut"), P(fmt(r.aw), "tdr"),
+                          P(fmt(r.cum), "tdr")] for r in xs]
+        data.append([P(f"{len(xs)} site{'s' if len(xs) != 1 else ''}", "tdb"), "",
+                     P(fmt(sum(r.aw for r in xs)), "tdbr"), P(fmt(sum(r.cum for r in xs)), "tdbr")])
+        title = P(ag, "grp")
+        last_rule = [("LINEABOVE", (0, -1), (-1, -1), 0.8, I7)]
+        if len(xs) <= 30:
+            story.append(KeepTogether([title, Spacer(1, 3), _table(data, widths, last_rule, zebra_to=len(data) - 1), Spacer(1, 10)]))
+        else:
+            title.keepWithNext = True          # one table; its header repeats only on a new page
+            story += [title, Spacer(1, 3), _table(data, widths, last_rule, zebra_to=len(data) - 1), Spacer(1, 10)]
+    if left:
+        story.append(P(f"All agencies: {len(left)} sites, {fmt(sum(r.aw for r in left))} MT of measured MSW, "
+                       f"{fmt(sum(r.cum for r in left))} MT of RDF disposed so far.", "total"))
+    else:
+        story.append(P("Every site has disposed its RDF.", "mut"))
 
     doc.build(story, onFirstPage=page, onLaterPages=page)
     return buf.getvalue()
