@@ -114,7 +114,7 @@ class Row:
 
     @property
     def op_label(self) -> str:
-        return "Agency" if self.operator == self.agency else self.operator
+        return self.operator or self.agency
 
 
 def rows_of(sites: list[SiteDay]) -> list[Row]:
@@ -316,8 +316,7 @@ def build_pdf(hist: list[Tracker], b=None) -> bytes:
 
     # 2 ---------------------------------------------------------------------
     story += _section(2, "Overview by phase",
-                      "How each agency is doing against the MSW measured at its sites, one table per phase. Where another "
-                      "company runs the sites it is named under Operated by; Agency means the agency runs them itself. "
+                      "How each operator is doing against the MSW measured at its sites, one table per phase. "
                       "Sorted by % of RDF disposed.")
     for p in ORDER:
         rs = [r for r in R if r.phase == p]
@@ -325,17 +324,17 @@ def build_pdf(hist: list[Tracker], b=None) -> bytes:
             continue
         grp: dict = {}
         for r in rs:
-            grp.setdefault((r.agency, r.operator), []).append(r)
-        data = [[P("Agency", "th"), P("Operated by", "th")] + [P(h, "thr") for h in ("Sites", H_MSW, D, H_CUM, H_PCT, H_RDF)]]
-        for (ag, op), xs in sorted(grp.items(), key=lambda kv: (-(rdf_v(kv[1]) or 0), kv[0][0].lower())):
+            grp.setdefault(r.op_label, []).append(r)
+        data = [[P("Operated by", "th")] + [P(h, "thr") for h in ("Sites", H_MSW, D, H_CUM, H_PCT, H_RDF)]]
+        for op, xs in sorted(grp.items(), key=lambda kv: (-(rdf_v(kv[1]) or 0), kv[0].lower())):
             a, t_, c = tot(xs)
-            data.append([P(ag, "td"), P("Agency" if op == ag else op, "mut"), P(sites_n(xs), "tdr"), P(fmt(a), "tdr"),
+            data.append([P(op, "td"), P(sites_n(xs), "tdr"), P(fmt(a), "tdr"),
                          P(fmt(t_), "tdbr" if t_ > 0 else "tdr"), P(fmt(c), "tdr"), P(pct(c, a), "tdr"), P(rdf(xs), "tdg")])
         a, t_, c = tot(rs)
-        data.append([P(f"{phase_label[p]} total", "tdb"), "", P(sites_n(rs), "tdbr"), P(fmt(a), "tdbr"), P(fmt(t_), "tdbr"),
+        data.append([P(f"{phase_label[p]} total", "tdb"), P(sites_n(rs), "tdbr"), P(fmt(a), "tdbr"), P(fmt(t_), "tdbr"),
                      P(fmt(c), "tdbr"), P(pct(c, a), "tdbr"), P(rdf(rs), "tdg")])
         story.append(KeepTogether([P(phase_label[p], "grp"), Spacer(1, 3),
-                                   _table(data, [W * f for f in (.21, .17, .06, .14, .1, .12, .1, .1)],
+                                   _table(data, [W * f for f in (.3, .07, .15, .12, .14, .11, .11)],
                                           [("LINEABOVE", (0, -1), (-1, -1), 1, I7)], zebra_to=len(data) - 1),
                                    Spacer(1, 11)]))
     story.append(PageBreak())
@@ -346,7 +345,7 @@ def build_pdf(hist: list[Tracker], b=None) -> bytes:
         rs = sorted([r for r in R if r.phase == p], key=lambda r: (r.operator.lower(), r.site.lower()))
         if not rs:
             continue
-        data = [[P(h, "th") for h in ("Site", "Agency", "Operated by")] + [P(h, "thr") for h in (H_MSW, D, H_CUM, H_PCT, H_RDF)]]
+        data = [[P("Site", "th")] + [P(h, "thr") for h in (H_MSW, D, H_CUM, H_PCT, H_RDF)]]
         bands, cur = [], None
         for r in rs:
             if r.operator != cur:
@@ -354,40 +353,37 @@ def build_pdf(hist: list[Tracker], b=None) -> bytes:
                 xs = [x for x in rs if x.operator == cur]
                 a, t_, c = tot(xs)
                 bands.append(len(data))
-                data.append([P(f"{cur} · {len(xs)} site{'s' if len(xs) != 1 else ''}", "tdb"), "", "", P(fmt(a), "tdbr"),
+                data.append([P(f"Operated by {cur} · {len(xs)} site{'s' if len(xs) != 1 else ''}", "tdb"), P(fmt(a), "tdbr"),
                              P(fmt(t_), "tdbr"), P(fmt(c), "tdbr"), P(pct(c, a), "tdbr"), P(rdf(xs), "tdg")])
-            data.append([P(r.site, "sub"), P(r.agency, "mut"), P(r.op_label, "mut"), P(fmt(r.aw), "tdr"),
+            data.append([P(r.site, "sub"), P(fmt(r.aw), "tdr"),
                          P(fmt(r.today), "tdbr" if r.today > 0 else "tdr"), P(fmt(r.cum), "tdr"), P(pct(r.cum, r.aw), "tdr"),
                          P(rdf([r]), "tdg")])
         story += [P(phase_label[p], "grp"), Spacer(1, 3),
-                  _table(data, [W * f for f in (.2, .17, .13, .14, .09, .11, .08, .08)],
-                         [("BACKGROUND", (0, i), (-1, i), BAND) for i in bands] +
-                         [("SPAN", (0, i), (2, i)) for i in bands], skip=set(bands)),
+                  _table(data, [W * f for f in (.38, .16, .13, .13, .1, .1)],
+                         [("BACKGROUND", (0, i), (-1, i), BAND) for i in bands], skip=set(bands)),
                   Spacer(1, 11)]
     story.append(PageBreak())
 
     # 4 ---------------------------------------------------------------------
     story += _section(4, "Overview by operator",
-                      "Each operator across all phases, with a row per phase under it. For Agency is the agency the work "
-                      "was awarded to.")
+                      "Each operator across all phases, with a row per phase under it.")
     ops: dict = {}
     for r in R:
-        ops.setdefault(r.operator, []).append(r)
-    data = [[P("Operator", "th"), P("For Agency", "th")] + [P(h, "thr") for h in ("Sites", H_MSW, D, H_CUM, H_PCT, H_RDF)]]
+        ops.setdefault(r.op_label, []).append(r)
+    data = [[P("Operated by", "th")] + [P(h, "thr") for h in ("Sites", H_MSW, D, H_CUM, H_PCT, H_RDF)]]
     heads = []
     for op, xs in sorted(ops.items(), key=lambda kv: (-tot(kv[1])[2], kv[0].lower())):
         a, t_, c = tot(xs)
-        ags = ", ".join(sorted({x.agency for x in xs}))
         heads.append(len(data))
-        data.append([P(op, "tdb"), P("Agency" if ags == op else ags, "mut"), P(sites_n(xs), "tdbr"), P(fmt(a), "tdbr"),
+        data.append([P(op, "tdb"), P(sites_n(xs), "tdbr"), P(fmt(a), "tdbr"),
                      P(fmt(t_), "tdbr"), P(fmt(c), "tdbr"), P(pct(c, a), "tdbr"), P(rdf(xs), "tdg")])
         for p in ORDER:
             ys = [x for x in xs if x.phase == p]
             if ys:
                 a, t_, c = tot(ys)
-                data.append([P(phase_label[p], "sub"), "", P(sites_n(ys), "tdr"), P(fmt(a), "tdr"),
+                data.append([P(phase_label[p], "sub"), P(sites_n(ys), "tdr"), P(fmt(a), "tdr"),
                              P(fmt(t_), "tdbr" if t_ > 0 else "tdr"), P(fmt(c), "tdr"), P(pct(c, a), "tdr"), P(rdf(ys), "tdg")])
-    story.append(_table(data, [W * f for f in (.22, .2, .06, .13, .1, .11, .09, .09)],
+    story.append(_table(data, [W * f for f in (.3, .07, .15, .12, .14, .11, .11)],
                         [("BACKGROUND", (0, i), (-1, i), BAND) for i in heads] +
                         [("LINEABOVE", (0, i), (-1, i), 0.6, I3) for i in heads[1:]], skip=set(heads)))
     story.append(Spacer(1, 16))
@@ -396,14 +392,14 @@ def build_pdf(hist: list[Tracker], b=None) -> bytes:
     sent = sorted([r for r in R if r.today > 0], key=lambda r: (ORDER.index(r.phase), -r.today))
     story += _section(5, f"Disposals done on {ordinal(rep)}", "Every site that sent RDF on the report day, all phases.")
     if sent:
-        data = [[P(h, "th") for h in ("Phase", "Site", "Agency", "Operated by")] + [P(h, "thr") for h in (D, H_CUM, H_PCT, H_RDF)]]
+        data = [[P(h, "th") for h in ("Phase", "Site", "Operated by")] + [P(h, "thr") for h in (D, H_CUM, H_PCT, H_RDF)]]
         for r in sent:
-            data.append([P(phase_label[r.phase], "mut"), P(r.site, "td"), P(r.agency, "mut"), P(r.op_label, "mut"),
+            data.append([P(phase_label[r.phase], "mut"), P(r.site, "td"), P(r.op_label, "mut"),
                          P(fmt(r.today), "tdbr"), P(fmt(r.cum), "tdr"), P(pct(r.cum, r.aw), "tdr"), P(rdf([r]), "tdg")])
-        data.append([P(f"Total · {len(sent)} site{'s' if len(sent) != 1 else ''}", "tdb"), "", "", "",
+        data.append([P(f"Total · {len(sent)} site{'s' if len(sent) != 1 else ''}", "tdb"), "", "",
                      P(fmt(sum(r.today for r in sent)), "tdbr"), "", "", ""])
-        story.append(_table(data, [W * f for f in (.11, .18, .18, .14, .11, .12, .08, .08)],
-                            [("LINEABOVE", (0, -1), (-1, -1), 1, I7), ("SPAN", (0, -1), (3, -1))], zebra_to=len(data) - 1))
+        story.append(_table(data, [W * f for f in (.12, .22, .24, .12, .13, .08, .09)],
+                            [("LINEABOVE", (0, -1), (-1, -1), 1, I7), ("SPAN", (0, -1), (2, -1))], zebra_to=len(data) - 1))
     else:
         story.append(P("No site sent RDF on the report day.", "mut"))
     story.append(Spacer(1, 16))
@@ -415,12 +411,12 @@ def build_pdf(hist: list[Tracker], b=None) -> bytes:
     by_ag: dict = {}
     for r in zero:
         by_ag.setdefault(r.agency, []).append(r)
-    widths = [W * f for f in (.36, .2, .24, .2)]
-    head = [P("Site", "th"), P("Phase", "th"), P("Operated by", "th"), P(H_MSW, "thr")]
+    widths = [W * f for f in (.5, .25, .25)]
+    head = [P("Site", "th"), P("Phase", "th"), P(H_MSW, "thr")]
     for ag in sorted(by_ag, key=lambda k: (-len(by_ag[k]), k.lower())):
         xs = sorted(by_ag[ag], key=lambda r: (ORDER.index(r.phase), r.site.lower()))
-        data = [head] + [[P(r.site, "td"), P(phase_label[r.phase], "mut"), P(r.op_label, "mut"), P(fmt(r.aw), "tdr")] for r in xs]
-        data.append([P(f"{len(xs)} site{'s' if len(xs) != 1 else ''}", "tdb"), "", "", P(fmt(sum(r.aw for r in xs)), "tdbr")])
+        data = [head] + [[P(r.site, "td"), P(phase_label[r.phase], "mut"), P(fmt(r.aw), "tdr")] for r in xs]
+        data.append([P(f"{len(xs)} site{'s' if len(xs) != 1 else ''}", "tdb"), "", P(fmt(sum(r.aw for r in xs)), "tdbr")])
         title = P(f"{ag} · {len(xs)} site{'s' if len(xs) != 1 else ''} with no RDF yet", "grp")
         last_rule = [("LINEABOVE", (0, -1), (-1, -1), 0.8, I7)]
         if len(xs) <= 30:
