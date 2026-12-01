@@ -238,7 +238,7 @@ def finish_chart(rows: list[dict], rep: date, dl: date) -> str:
     if not rows:
         return ""
     # Drawn at ~1:1 in the full-width card so text stays readable and inside the box.
-    W, L, R, T, rowh = 1100, 150, 260, 30, 34
+    W, L, R, T, rowh = 1100, 200, 260, 30, 34
     H = T + len(rows) * rowh + 8
     horizon = max([dl + timedelta(days=30)] + [r["finish"] for r in rows if r["finish"]])
     horizon = min(horizon, rep + timedelta(days=365))
@@ -255,7 +255,7 @@ def finish_chart(rows: list[dict], rep: date, dl: date) -> str:
         out.append(f'<rect x="{L - 16}" y="{yy - 5:.1f}" width="10" height="10" rx="2" style="fill:{r["color"]}"/>')
         out.append(_t(L - 22, yy + 5, r["short"], "var(--ink-900)", "end", size=14))
         if r["finish"] is None:
-            out.append(_t(W - R + 14, yy + 5, "no recent dispatch", "var(--red-600)", size=13))
+            out.append(_t(W - R + 14, yy + 5, "no recent dispatch", "var(--ink-500)", size=13))
             continue
         late = r["finish"] > dl
         col = "var(--red-600)" if late else "var(--green-700)"

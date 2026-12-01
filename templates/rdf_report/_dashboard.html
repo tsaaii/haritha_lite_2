@@ -8,49 +8,55 @@
 
 {# ---------------- Overview ---------------- #}
 <section class="tabpanel" data-panel="overview" aria-label="Overview">
-  <div class="lede">
-    <span class="lede__date">{{ r.phase_label if r else '' }} · report of {{ d.rep_label }}</span>
-    {% if c.tracked %}
-    <span class="lede__line">{{ k.pct }} of RDF disposed at the {{ c.tracked }} tracked site{{ 's' if c.tracked != 1 }} · {{ k.bal }} MT left · {{ d.days_left }} days to {{ d.dl_label }}.
-      At the last 7 days' pace ({{ k.pace }} MT a day) everything clears by
-      <b class="{{ 'bad' if k.late else 'good' }}">{{ k.finish }}</b>.{% if d.others %} Disposed to date also includes {{ d.others.cum }} MT from {{ d.others.n }} other site{{ 's' if d.others.n != 1 }} of this phase.{% endif %}</span>
-    {% else %}
-    <span class="lede__line">No site in this phase is in the daily upload.{% if d.others %} Disposed to date is the final figure from its {{ d.others.n }} site{{ 's' if d.others.n != 1 }}.{% endif %}</span>
-    {% endif %}
+  <div class="hero">
+    <div class="hero__main">
+      <span class="eyebrow">{{ r.phase_label if r else '' }} · {{ d.rep_label }}</span>
+      {% if c.tracked %}
+      <p class="hero__pct">{{ k.pct }}<span> of RDF disposed</span></p>
+      <div class="meter" role="img" aria-label="{{ k.pct }} of RDF disposed"><span style="width:{{ k.pct }}"></span></div>
+      <p class="hero__sub">At the current pace, everything clears by <b class="{{ 'bad' if k.late else 'good' }}">{{ k.finish }}</b>
+        <span class="muted">· target {{ d.dl_label }}</span></p>
+      {% else %}
+      <p class="hero__sub">No site in this phase is in the daily upload.{% if d.others %} Disposed to date is the final figure from its {{ d.others.n }} site{{ 's' if d.others.n != 1 }}.{% endif %}</p>
+      {% endif %}
+    </div>
+    <div class="hero__today" title="Needed every day to clear by {{ d.dl_label }}: {{ k.need }} MT">
+      <span class="eyebrow eyebrow--light">Disposed on {{ d.rep_label }}</span>
+      <span class="hero__v">{{ k.today | mt }}<small> MT</small></span>
+      <span class="hero__need">{{ k.need | mt }} MT a day needed</span>
+    </div>
   </div>
 
-  <div class="tiles">
-    <div class="tile tile--hero"><span class="tile__l">Disposed on {{ d.rep_label }}</span><span class="tile__v">{{ k.today }} <small>MT</small></span>
-      <span class="tile__s">Needed every day to clear by {{ d.dl_label }}: <b>{{ k.need }} MT</b>{% if k.short_x != "—" %} · {{ k.short_x }} the current pace{% endif %}</span></div>
-    <div class="tile"><span class="tile__l">Disposed to date</span><span class="tile__v good">{{ k.cum }} <small>MT</small></span><span class="tile__s">{{ k.pct }} done · {{ c.unique }} site{{ 's' if c.unique != 1 }}{% if d.others %} + {{ d.others.cum }} MT from {{ d.others.n }} other site{{ 's' if d.others.n != 1 }}{% endif %}</span></div>
-    <div class="tile"><span class="tile__l">Left at sites</span><span class="tile__v">{{ k.bal }} <small>MT</small></span><span class="tile__s">{{ c.unique_left }} of {{ c.unique }} site{{ 's' if c.unique != 1 }} still have RDF</span></div>
-    <div class="tile"><span class="tile__l">Agencies on track</span><span class="tile__v {{ 'bad' if c.agencies_on_track < c.agencies else 'good' }}">{{ c.agencies_on_track }} <small>of {{ c.agencies }}</small></span><span class="tile__s">clear by {{ d.dl_label }} at their pace</span></div>
+  <div class="tiles tiles--3">
+    <div class="tile" title="{{ k.cum }} MT{% if d.others %}, including {{ d.others.cum }} MT from {{ d.others.n }} other sites{% endif %}">
+      <span class="tile__l">Disposed to date</span><span class="tile__v">{{ k.cum | short }}<small> MT</small></span><span class="tile__s">{{ c.unique }} sites</span></div>
+    <div class="tile" title="{{ k.bal }} MT"><span class="tile__l">Left at sites</span><span class="tile__v">{{ k.bal | short }}<small> MT</small></span><span class="tile__s">{{ c.unique_left }} sites still have RDF</span></div>
+    <div class="tile"><span class="tile__l">Agencies on track</span><span class="tile__v {{ 'bad' if c.agencies_on_track < c.agencies else 'good' }}">{{ c.agencies_on_track }}<small> of {{ c.agencies }}</small></span><span class="tile__s">for {{ d.dl_label }}</span></div>
   </div>
 
-  <div class="chips chips--big" role="group" aria-label="Site groups">
-    <button type="button" class="stat" data-goto="active"><span class="stat__v">{{ c.active }}</span><span class="stat__l"><i class="dot dot--ok"></i>Active sites</span><small>sent RDF in the last 3 days</small></button>
-    <button type="button" class="stat" data-goto="stalled"><span class="stat__v">{{ c.stalled }}</span><span class="stat__l"><i class="dot dot--bad"></i>Stalled</span><small>RDF left, nothing sent for 7+ days</small></button>
-    <button type="button" class="stat" data-goto="quick"><span class="stat__v">{{ c.quick }}</span><span class="stat__l"><i class="dot dot--quick"></i>Quick wins</span><small>1,000 MT or less left</small></button>
-    <button type="button" class="stat" data-goto="long"><span class="stat__v">{{ c.long }}</span><span class="stat__l"><i class="dot dot--long"></i>Long haul</span><small>still has RDF on {{ d.dl_label }} at its pace</small></button>
-    <button type="button" class="stat" data-goto="cleared"><span class="stat__v">{{ c.cleared }}</span><span class="stat__l"><i class="dot dot--done"></i>Cleared</span><small>nothing left at site</small></button>
+  <div class="pills" role="group" aria-label="Site groups">
+    <button type="button" class="pill" data-goto="active" title="Sent RDF in the last 3 days"><i class="dot dot--ok"></i><b>{{ c.active }}</b> Active</button>
+    <button type="button" class="pill" data-goto="stalled" title="RDF left, nothing sent for 7+ days"><i class="dot dot--bad"></i><b>{{ c.stalled }}</b> Stalled</button>
+    <button type="button" class="pill" data-goto="quick" title="1,000 MT or less left"><i class="dot dot--quick"></i><b>{{ c.quick }}</b> Quick wins</button>
+    <button type="button" class="pill" data-goto="long" title="Still has RDF on {{ d.dl_label }} at its pace"><i class="dot dot--long"></i><b>{{ c.long }}</b> Long haul</button>
+    <button type="button" class="pill" data-goto="cleared" title="Nothing left at site"><i class="dot dot--done"></i><b>{{ c.cleared }}</b> Cleared</button>
   </div>
 
   <div class="grid2">
     <div class="card">
-      <div class="card__head"><h2>Daily disposal by agency</h2><span class="muted">{{ d.first_label }} to {{ d.rep_label }} · hover a bar for figures</span></div>
+      <div class="card__head"><h2>Daily disposal by agency</h2><span class="muted small">{{ d.first_label }} – {{ d.rep_label }}</span></div>
       <div class="legend legend--wrap">{% for a in d.agencies if a.has_sites and a.tracked %}<span><i class="sq" style="background:{{ a.color }}"></i>{{ a.short }}</span>{% endfor %}</div>
       {{ d.stack_chart | safe }}
     </div>
     {% if r %}
     <div class="card">
-      <div class="card__head"><h2>Disposed so far · {{ r.phase_label | lower if r.phase_label != 'All phases' else 'all phases' }}</h2><span class="muted">{{ r.range_label }}</span></div>
+      <div class="card__head"><h2>Disposed so far · {{ r.phase_label | lower if r.phase_label != 'All phases' else 'all phases' }}</h2><span class="muted small">{{ r.range_label }}</span></div>
       <div class="legend legend--wrap">
         <span><i class="sw sw--g"></i>MT disposed each day (left)</span>
         <span><i class="sw sw--r"></i>MT a day needed by {{ r.deadline_short }} (left)</span>
         <span><i class="sw sw--k"></i>MT left (right)</span>
       </div>
       {{ r.chart | safe }}
-      <p class="muted small">{{ r.proj_text }}</p>
     </div>
     {% endif %}
   </div>
@@ -61,10 +67,9 @@
         ("long", "Long haul", "Most RDF still left on " ~ d.dl_label ~ " at the current pace", d.top.long, "leftover", "Left on " ~ d.dl_label),
         ("stalled", "Stalled, biggest first", "Nothing sent for 7+ days", d.top.stalled, "last", "Last sent")] %}
     <div class="card">
-      <div class="card__head"><h2>{{ title }}</h2><button type="button" class="link" data-goto="{{ key }}">See all</button></div>
-      <p class="muted small">{{ note }}</p>
+      <div class="card__head"><h2 title="{{ note }}">{{ title }}</h2><button type="button" class="link" data-goto="{{ key }}">See all</button></div>
       <table class="tbl tbl--mini"><thead><tr><th>Site</th><th class="n">{{ colname }}</th></tr></thead><tbody>
-      {% for s in rows %}<tr><td><i class="sq" style="background:{{ s.color }}" title="{{ s.agency }}"></i><button type="button" class="link link--name" data-detail="site" data-key="{{ s.site_key }}">{{ s.site }}</button> <span class="muted small">· {{ s.agency }}</span></td><td class="n b">{{ s[col] }}</td></tr>
+      {% for s in rows %}<tr><td><i class="sq" style="background:{{ s.color }}" title="{{ s.agency }}"></i><button type="button" class="link link--name" data-detail="site" data-key="{{ s.site_key }}">{{ s.site }}</button> <span class="muted small">{{ s.agency }}</span></td><td class="n b" title="{{ s[col] }}">{{ s[col] | mt }}</td></tr>
       {% else %}<tr><td colspan="2" class="muted">None.</td></tr>{% endfor %}
       </tbody></table>
     </div>
@@ -88,42 +93,42 @@
 {# ---------------- Agencies ---------------- #}
 <section class="tabpanel" data-panel="agencies" aria-label="Agencies" hidden>
   <div class="card">
-    <div class="card__head"><h2>Agency progress</h2><span class="muted">% of RDF disposed · <i class="tick-key"></i> where it should be today on a straight line from {{ d.first_label }} to 100% on {{ d.dl_label }}</span></div>
+    <div class="card__head"><h2>Agency progress</h2><span class="muted small"><i class="tick-key"></i> where it should be today</span></div>
     <div class="prog">
       {% for a in d.agencies if a.has_sites and a.tracked %}
       <button type="button" class="prog__row" data-goto="ag-{{ a.slug }}" title="Show {{ a.short }}'s sites">
         <span class="prog__name"><i class="sq" style="background:{{ a.color }}"></i>{{ a.short }}</span>
         <span class="prog__bar"><span class="prog__fill" style="width:{{ a.pct_w }}"></span>{% if a.exp_w %}<span class="prog__tick" style="left:{{ a.exp_w }}"></span>{% endif %}</span>
-        <span class="prog__v"><b>{{ a.pct }}</b> <span class="{{ 'bad' if a.behind else 'good' }} small">{{ 'behind' if a.behind else 'on line' }} · should be {{ a.exp }}</span></span>
+        <span class="prog__v" title="Should be {{ a.exp }} today"><b>{{ a.pct }}</b>{% if a.behind %} <span class="badge badge--bad">behind</span>{% endif %}</span>
       </button>
       {% endfor %}
     </div>
   </div>
 
   <div class="card">
-    <div class="card__head"><h2>Projected finish per agency</h2><span class="muted">at each agency's last-7-day pace · dashed line = target</span></div>
+    <div class="card__head"><h2>Projected finish per agency</h2><span class="muted small">at the last 7 days' pace</span></div>
     {{ d.finish_chart | safe }}
   </div>
 
   <div class="card">
-    <div class="card__head"><h2>Agencies</h2><span class="muted">click a row to see its sites</span></div>
+    <div class="card__head"><h2>Agencies</h2><span class="muted small">click a row for its sites</span></div>
     <div class="scroll-x"><table class="tbl tbl--click">
-      <thead><tr><th>Agency</th><th class="n">Today</th><th class="n">7-day pace</th><th class="n">Needed/day</th><th class="n">To date</th><th class="n">Left</th><th class="n">Done</th><th class="n">Sites</th><th>Status of sites</th><th>Projected finish</th></tr></thead>
+      <thead><tr><th>Agency</th><th class="n">Today (MT)</th><th class="n">To date (MT)</th><th class="n">Left (MT)</th><th>Done</th><th class="n">Sites</th><th>Sites by status</th><th>Clears by</th></tr></thead>
       <tbody>
       {% for a in d.agencies %}
       <tr {% if a.has_sites %}data-goto="ag-{{ a.slug }}" tabindex="0"{% endif %}>
         <td><i class="sq" style="background:{{ a.color }}"></i><button type="button" class="link link--name" data-detail="agency" data-key="{{ a.name }}" title="{{ a.name }} in every phase">{{ a.name }}</button></td>
-        <td class="n b {{ 'good' if a.today != '0.00' else 'bad' }}">{{ a.today }}</td>
-        <td class="n">{{ a.pace }}</td><td class="n">{{ a.need }}</td><td class="n good">{{ a.cum }}</td><td class="n">{{ a.bal }}</td>
-        <td class="n">{{ a.pct }}</td><td class="n">{{ a.sites }}</td>
-        <td class="small">{% if a.has_sites %}<span class="good">{{ a.counts.Active }} active</span> · {{ a.counts.Slowing }} slowing · <span class="bad">{{ a.counts.Stalled }} stalled</span> · {{ a.counts.Cleared }} cleared{% else %}<span class="muted">no sites in tracker yet</span>{% endif %}</td>
-        <td class="{{ 'bad' if a.late else 'good' }} small">{{ a.finish }}</td>
+        <td class="n {{ 'good b' if a.today != '0.00' else 'muted' }}" title="{{ a.today }} · 7-day pace {{ a.pace }} · needed {{ a.need }} a day">{{ a.today | mt(true) }}</td>
+        <td class="n" title="{{ a.cum }}">{{ a.cum | mt }}</td><td class="n" title="{{ a.bal }}">{{ a.bal | mt }}</td>
+        <td><span class="mini-meter" title="{{ a.pct }}"><span style="width:{{ a.pct }}"></span></span> <span class="small">{{ a.pct }}</span></td><td class="n">{{ a.sites }}</td>
+        <td class="small">{% if a.has_sites %}<span class="counts" title="{{ a.counts.Active }} active · {{ a.counts.Slowing }} slowing · {{ a.counts.Stalled }} stalled · {{ a.counts.Cleared }} cleared"><span><i class="dot dot--ok"></i>{{ a.counts.Active }}</span><span><i class="dot dot--long"></i>{{ a.counts.Slowing }}</span><span><i class="dot dot--bad"></i>{{ a.counts.Stalled }}</span><span><i class="dot dot--done"></i>{{ a.counts.Cleared }}</span></span>{% else %}<span class="muted">not in tracker yet</span>{% endif %}</td>
+        <td class="{{ 'muted' if a.finish == 'no recent dispatch' else ('bad' if a.late else 'good') }} small">{{ a.finish }}</td>
       </tr>
       {% endfor %}
       {% if d.others %}
       <tr class="muted">
-        <td>Other sites of this phase ({{ d.others.n }})</td><td class="n">0.00</td><td class="n">—</td><td class="n">—</td>
-        <td class="n">{{ d.others.cum }}</td><td class="n">—</td><td class="n">—</td><td class="n">{{ d.others.n }}</td>
+        <td>Other sites of this phase ({{ d.others.n }})</td><td class="n">—</td>
+        <td class="n">{{ d.others.cum | mt }}</td><td class="n">—</td><td>—</td><td class="n">{{ d.others.n }}</td>
         <td class="small" colspan="2">earlier work: final figure, included in Disposed to date</td>
       </tr>
       {% endif %}
@@ -146,28 +151,26 @@
       {% for a in d.agencies if a.has_sites %}<button type="button" class="chip" data-filter="ag-{{ a.slug }}"><i class="sq" style="background:{{ a.color }}"></i>{{ a.short }} <small>{{ a.sites }}</small></button>{% endfor %}
       <input type="search" class="search" id="site-search" placeholder="Search site" aria-label="Search site">
     </div>
-    <p class="muted small" id="site-note">Showing all {{ c.sites }} sites. Click a column to sort.</p>
-    <p class="muted small">{{ c.unique }} unique site{{ 's' if c.unique != 1 }}{% if c.sites != c.unique %} ({{ c.sites }} rows: some sites have more than one agency or award){% endif %}. The pencil edits a site; changes show in the gear panel and can be undone.</p>
+    <p class="muted small" id="site-note" title="{{ c.unique }} unique sites{% if c.sites != c.unique %}; some have more than one agency or award{% endif %}. The pencil edits a site; changes can be undone in the gear panel.">Showing all {{ c.sites }} sites. Click a column to sort.</p>
     <div class="scroll-x"><table class="tbl tbl--sort" id="site-table">
       <thead><tr>
-        <th data-sort="site">Site</th><th data-sort="agency">Agency</th><th>Operated by</th><th>Status</th>
-        <th class="n" data-sort="today">Today</th><th class="n" data-sort="pace">7-day pace</th>
-        <th class="n" data-sort="cum">To date</th><th class="n" data-sort="bal">Left</th><th class="n" data-sort="pct">Done</th>
-        <th class="n" data-sort="last">Last sent</th><th class="n" data-sort="finish">Projected finish</th><th><span class="sr-only">Edit</span></th>
+        <th data-sort="site">Site</th><th data-sort="agency">Operated by</th><th>Status</th>
+        <th class="n" data-sort="today">Today (MT)</th>
+        <th class="n" data-sort="cum">To date (MT)</th><th class="n" data-sort="bal">Left (MT)</th><th class="n" data-sort="pct">Done</th>
+        <th class="n" data-sort="last">Last sent</th><th class="n" data-sort="finish">Clears by</th><th><span class="sr-only">Edit</span></th>
       </tr></thead>
       <tbody>
       {% for s in d.sites %}
-      <tr data-f="{{ s.filters }}" data-site="{{ s.site | lower }}" data-v-site="{{ s.site | lower }}" data-v-agency="{{ s.agency | lower }}"
+      <tr data-f="{{ s.filters }}" data-site="{{ s.site | lower }}" data-v-site="{{ s.site | lower }}" data-v-agency="{{ (s.agency if s.operator == 'Agency' else s.operator) | lower }}"
           data-v-today="{{ s.today_v }}" data-v-pace="{{ s.pace_v }}" data-v-cum="{{ s.cum_v }}" data-v-bal="{{ s.bal_v }}"
           data-v-pct="{{ s.pct_v }}" data-v-last="{{ s.last_v }}" data-v-finish="{{ s.finish_v }}">
         <td class="c9"><button type="button" class="link link--name" data-detail="site" data-key="{{ s.site_key }}" title="{{ s.site }} in every phase">{{ s.site }}</button></td>
-        <td><i class="sq" style="background:{{ s.color }}"></i><button type="button" class="link link--name" data-detail="agency" data-key="{{ s.agency_full }}" title="{{ s.agency_full }} in every phase">{{ s.agency }}</button></td>
-        <td class="muted small">{{ s.operator }}</td>
-        <td>{% for label, kind in s.tags %}<span class="tag tag--{{ kind }}">{{ label }}</span>{% endfor %}</td>
-        <td class="n {{ 'good b' if s.today_v > 0 else 'muted' }}">{{ s.today }}</td>
-        <td class="n">{{ s.pace }}</td><td class="n good">{{ s.cum }}</td><td class="n b">{{ s.bal }}</td><td class="n">{{ s.pct }}</td>
-        <td class="n {{ 'bad' if s.last == 'never' else '' }}">{{ s.last }}</td>
-        <td class="n small {{ 'bad' if s.late else ('muted' if not s.tracked else 'good') }}">{{ s.finish }}</td>
+        <td><i class="sq" style="background:{{ s.color }}"></i>{% if s.operator == 'Agency' %}<button type="button" class="link link--name" data-detail="agency" data-key="{{ s.agency_full }}" title="{{ s.agency_full }} in every phase">{{ s.agency }}</button>{% else %}<span title="for {{ s.agency_full }}">{{ s.operator }}</span>{% endif %}</td>
+        <td>{% for label, kind in s.tags[:1] %}<span class="tag tag--{{ kind }}" title="{{ s.tags | map('first') | join(' · ') }}">{{ label }}</span>{% endfor %}</td>
+        <td class="n {{ 'good b' if s.today_v > 0 else 'muted' }}" title="{{ s.today }} · 7-day pace {{ s.pace }}">{{ s.today | mt(true) }}</td>
+        <td class="n" title="{{ s.cum }}">{{ s.cum | mt }}</td><td class="n b" title="{{ s.bal }}">{{ s.bal | mt }}</td><td class="n">{{ s.pct }}</td>
+        <td class="n {{ 'muted' if s.last == 'never' else '' }}">{{ s.last }}</td>
+        <td class="n small {{ 'muted' if (not s.tracked or s.finish == 'no pace') else ('bad' if s.late else 'good') }}">{{ s.finish }}</td>
         <td><button type="button" class="pencil" title="Edit {{ s.site }}" aria-label="Edit {{ s.site }}"
           data-edit="{{ s.sid }}" data-e-site="{{ s.site_name }}" data-e-agency="{{ s.agency_full }}" data-e-phase="{{ s.phase }}"
           data-e-today="{{ s.today_raw }}" data-e-cum="{{ s.cum_raw }}" data-e-bal="{{ s.bal_raw }}" data-e-tracked="{{ '1' if s.tracked else '' }}">✎</button></td>
@@ -175,10 +178,11 @@
       {% endfor %}
       </tbody>
     </table></div>
+    <button type="button" class="btn btn--secondary more-btn" id="site-more" hidden>Show all sites</button>
   </div>
 
   <div class="card">
-    <div class="card__head"><h2>Site activity</h2><span class="muted">RDF sent per site per day, darker = more · grouped by agency · hover a cell</span></div>
+    <div class="card__head"><h2>Site activity</h2><span class="muted small">darker = more RDF that day</span></div>
     <div class="legend"><span><i class="sq" style="background:#F5F7F5;border:1px solid var(--ink-200)"></i>nothing</span>
       <span><i class="sq" style="background:#E4F6E9"></i><i class="sq" style="background:#BFEBC9"></i><i class="sq" style="background:#57C97F"></i><i class="sq" style="background:#0FA14E"></i><i class="sq" style="background:#0E5230"></i>more MT</span></div>
     <div class="scroll-x heat">{{ d.heatmap | safe }}</div>
@@ -190,8 +194,7 @@
   <div class="card comp-controls">
     <div>
       <h2>When will the RDF be cleared?</h2>
-      <p class="muted small">Each site is expected to yield at least the minimum RDF share of its measured MSW. Pending RDF = that share − RDF disposed so far.
-        Projected dates use each site's pace over the last 7 days. This setting and these figures appear only here, never in the PDF.</p>
+      <p class="muted small" title="Pending RDF = the minimum share of measured MSW − RDF disposed so far. Dates use each site's last-7-day pace.">Pending RDF and clear dates at each site's last-7-day pace. Shown only here, never in the PDF.</p>
     </div>
     <label class="comp-pct">Minimum RDF <input type="number" id="comp-pct" min="1" max="100" step="0.5" value="8"> % of measured MSW</label>
   </div>
@@ -199,10 +202,11 @@
   <div class="card"><div class="card__head"><h2 id="comp-phase-h">By phase</h2></div><div class="scroll-x" id="comp-phase"></div></div>
   <div class="card"><div class="card__head"><h2>Closest to reclaim</h2><span class="muted small">the 10 sites with the least RDF pending</span></div><div class="scroll-x" id="comp-close"></div></div>
   <div class="card"><div class="card__head"><h2>By operator</h2></div><div class="scroll-x" id="comp-op"></div></div>
-  <div class="card">
-    <div class="card__head"><h2>Every site</h2><input type="search" class="search" id="comp-search" placeholder="Search site, agency or operator" aria-label="Search sites"></div>
+  <details class="card fold">
+    <summary class="card__head"><h2>Every site</h2><span class="muted small fold__hint">show</span></summary>
+    <input type="search" class="search" id="comp-search" placeholder="Search site or operator" aria-label="Search sites">
     <div class="scroll-x" id="comp-sites"></div>
-  </div>
+  </details>
   <script type="application/json" id="rdf-completion">{{ comp | tojson }}</script>
 </section>
 {% endif %}

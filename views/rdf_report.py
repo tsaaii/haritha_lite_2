@@ -46,6 +46,41 @@ from data import rdf_dashboard, rdf_master, rdf_report, rdf_tracker, rdf_tracker
 logger = logging.getLogger(__name__)
 bp = Blueprint("rdf_report", __name__, template_folder="../templates")
 
+
+# ---- display filters: the page shows whole tonnes and short lakh/crore figures; exact values stay in the
+#      CSV download, the PDF and each figure's tooltip ----
+def _numv(v) -> float | None:
+    if isinstance(v, (int, float)):
+        return float(v)
+    try:
+        return float(str(v).replace(",", "").replace("MT", "").strip())
+    except ValueError:
+        return None
+
+
+@bp.app_template_filter("mt")
+def mt_filter(v, dash: bool = False):
+    """1,46,501.23 -> 1,46,501 (whole tonnes, Indian grouping). dash=True shows 0 as an em dash."""
+    n = _numv(v)
+    if n is None:
+        return v
+    if dash and abs(n) < 0.5:
+        return "—"
+    return rdf_report.fmt(round(n)).rsplit(".", 1)[0]
+
+
+@bp.app_template_filter("short")
+def short_filter(v):
+    """10,83,629.97 -> 10.84 L; 1,23,45,678 -> 1.23 Cr; under a lakh -> whole tonnes."""
+    n = _numv(v)
+    if n is None:
+        return v
+    if abs(n) >= 1e7:
+        return f"{n / 1e7:.2f} Cr"
+    if abs(n) >= 1e5:
+        return f"{n / 1e5:.2f} L"
+    return mt_filter(n)
+
 URL_PREFIX = "/rdf"
 SESSION_KEY = "rdf_report_ok"
 HOST_PREFIX = "rdf."
