@@ -66,6 +66,18 @@ advitiaum.com/TTD (this app, App Engine) -- server side --+   (read key never re
 Every `/TTD/api/*` call needs the signed-in TTD session; this server then calls the Adex cloud
 API with the site's **read key** (it can read, never write).
 
+## Trips & photos
+
+The **Trips & photos** tab lists one day's trips (newest first, test trips left out) with the
+weighbridge photos: front and back as the vehicle came in loaded (`front1`, `back1`) and as it left
+empty (`front2`, `back2`). Click a photo to enlarge it. Photos reach the cloud a few minutes after a
+trip (the weighbridge PC uploads them compressed, about 150 KB each). A tile reads *Not in the cloud
+yet* until then, or for trips weighed before photo upload was switched on.
+
+Needs the Adex cloud deployed with its photo bucket (running `adex-lite3/cloud/deploy.sh` again
+creates it) and *Upload photos* on at the weighbridge PC (⚙ → Site and logins → 77 Cloud sync).
+Photos go through this server (`/TTD/api/photo/<ticket>/<name>.jpg`), so the read key stays private.
+
 ## Setup (once)
 
 1. Deploy the Adex cloud API (`adex-lite3/cloud/deploy.sh`) and create the site:
@@ -96,6 +108,10 @@ curl -H "X-Api-Key: $KEY" "$API/v1/sites/ttd/totals"
 
 # per-day totals for a range (up to 5 years); sum by month for month-wise
 curl -H "X-Api-Key: $KEY" "$API/v1/sites/ttd/summary?from=2026-10-01&to=2026-10-31"
+
+# one trip's photos: which exist, then a picture
+curl -H "X-Api-Key: $KEY" "$API/v1/sites/ttd/photos/ticket/T26120087"
+curl -H "X-Api-Key: $KEY" -o front1.jpg "$API/v1/sites/ttd/photos/ticket/T26120087/front1.jpg"
 
 # every trip on one day
 curl -H "X-Api-Key: $KEY" "$API/v1/sites/ttd/tickets?date=2026-11-02"

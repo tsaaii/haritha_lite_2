@@ -24,10 +24,11 @@
   function show(v) {
     current = v;
     document.querySelectorAll('.tab').forEach(function (b) { var on = b.dataset.view === v; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); });
-    ['overview', 'reports', 'cameras'].forEach(function (x) { $('v-' + x).hidden = x !== v; });
+    ['overview', 'reports', 'trips', 'cameras'].forEach(function (x) { $('v-' + x).hidden = x !== v; });
     showErr('');
     if (v === 'overview') loadOverview();
     if (v === 'reports') loadReport();
+    if (v === 'trips') loadTrips();
     if (v === 'cameras') camStart(); else camStopView();
   }
 
@@ -150,6 +151,55 @@
       $('r-table').innerHTML = head + '<tbody>' + (body || '<tr><td colspan="99" class="empty">No trips in these dates.</td></tr>') + '</tbody>' + foot;
     }).catch(function (e) { showErr(e.message); });
   }
+
+  // ------------------------------------------------------------------ trips & photos
+  var PHOTO_LABEL = { front1: 'Front · in (loaded)', back1: 'Back · in (loaded)', front2: 'Front · out (empty)', back2: 'Back · out (empty)' };
+  var kgf = function (v) { return v == null ? '—' : nf0.format(v) + ' kg'; };
+  function tripDay(delta) {
+    var d = $('t-day').value ? new Date($('t-day').value + 'T12:00:00') : new Date();
+    if (delta) d.setDate(d.getDate() + delta);
+    var today = new Date(); if (d > today) d = today;
+    $('t-day').value = iso(d); $('t-day').max = iso(today);
+    loadTrips();
+  }
+  function loadTrips() {
+    if (!$('t-day').value) { $('t-day').value = iso(new Date()); $('t-day').max = iso(new Date()); }
+    var day = $('t-day').value;
+    $('t-list').innerHTML = '<p class="muted">Loading…</p>';
+    return api('trips?date=' + encodeURIComponent(day)).then(function (r) {
+      if ($('t-day').value !== day) return;
+      showErr('');
+      $('t-sum').textContent = r.complete + ' complete trip' + (r.complete === 1 ? '' : 's') + ' · ' + mt(r.net_mt) + ' MT net';
+      if (!r.trips.length) { $('t-list').innerHTML = '<p class="muted empty-day">No trips on this day.</p>'; return; }
+      $('t-list').innerHTML = r.trips.map(function (t) {
+        var thumbs = t.photos.length ? t.photos.map(function (p) {
+          var src = '/TTD/api/photo/' + encodeURIComponent(t.ticket) + '/' + p + '.jpg';
+          return '<button class="thumb" data-src="' + src + '" data-cap="' + esc(t.ticket + ' · ' + t.vno + ' · ' + (PHOTO_LABEL[p] || p)) + '">' +
+            '<img loading="lazy" src="' + src + '" alt="' + esc(PHOTO_LABEL[p] || p) + '"><span>' + esc(PHOTO_LABEL[p] || p) + '</span></button>';
+        }).join('') : '<p class="muted no-photo">No photos for this trip.</p>';
+        return '<article class="trip card">' +
+          '<header><b>' + esc(t.ticket) + '</b><span class="muted">' + esc(t.time_in) + '</span><span class="vno">' + esc(t.vno) + '</span>' +
+          '<span class="grow"></span><span class="pill ' + (t.status === 'complete' ? 'pill--ok' : 'pill--off') + '">' + (t.status === 'complete' ? 'Net ' + kgf(t.net_kg) : 'Waiting for empty weight') + '</span></header>' +
+          '<p class="trip-meta">' + esc(t.material) + ' · ' + esc(t.party) + ' · gross ' + kgf(t.gross_kg) + ' · tare ' + kgf(t.tare_kg) + '</p>' +
+          '<div class="thumbs">' + thumbs + '</div></article>';
+      }).join('');
+      $('t-list').querySelectorAll('.thumb img').forEach(function (img) {
+        img.addEventListener('error', function () { var b = img.parentNode; b.classList.add('missing'); b.disabled = true; img.remove(); b.insertAdjacentHTML('afterbegin', '<i>Not in the cloud yet</i>'); });
+      });
+    }).catch(function (e) { $('t-list').innerHTML = ''; showErr(e.message); });
+  }
+  $('t-day').addEventListener('change', function () { tripDay(0); });
+  $('t-prev').addEventListener('click', function () { tripDay(-1); });
+  $('t-next').addEventListener('click', function () { tripDay(1); });
+  $('t-list').addEventListener('click', function (e) {
+    var b = e.target.closest('.thumb'); if (!b || b.disabled) return;
+    $('lb-img').src = b.dataset.src; $('lb-img').alt = b.dataset.cap; $('lb-cap').textContent = b.dataset.cap;
+    $('lb').hidden = false; $('lb-x').focus();
+  });
+  function lbClose() { $('lb').hidden = true; $('lb-img').removeAttribute('src'); }
+  $('lb-x').addEventListener('click', lbClose);
+  $('lb').addEventListener('click', function (e) { if (e.target === $('lb')) lbClose(); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !$('lb').hidden) lbClose(); });
 
   // ------------------------------------------------------------------ live cameras (on demand)
   // Nothing streams until Watch is clicked. A watched camera asks for its newest picture about

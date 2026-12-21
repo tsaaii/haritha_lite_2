@@ -69,6 +69,23 @@ def fake_adex(url, params=None, headers=None, timeout=None):
     if path == "live/cam3.jpg":
         SEEN_PARAMS.append(dict(params))
         return FakeResp(content=JPEG, headers={"X-Age": "0.2"})
+    if path == "tickets":
+        if params.get("date") != D0:
+            return FakeResp(json_body={"site": "ttd", "date": params.get("date"), "tickets": []})
+        return FakeResp(json_body={"site": "ttd", "date": D0, "tickets": [
+            {"ticket": "T26120087", "date": D0, "time_in": "09:10", "vno": "AP 27 TT 5333", "material": "MSW",
+             "party": "On-site", "gross_kg": 23270, "tare_kg": 13810, "net_kg": 9460, "status": "complete",
+             "test": False, "photos": ["back1", "front1", "front2", "back2"]},
+            {"ticket": "T26120088", "date": D0, "time_in": "10:20", "vno": "AP 16 TX 9777", "material": "MSW",
+             "party": "On-site", "gross_kg": 22000, "tare_kg": None, "net_kg": None, "status": "pending",
+             "test": False, "photos": ["front1", "evil<x>"]},
+            {"ticket": "TEST-T26120001", "date": D0, "time_in": "11:00", "vno": "AP 01 T 0101", "material": "MSW",
+             "party": "On-site", "gross_kg": 190, "tare_kg": 90, "net_kg": 100, "status": "complete", "test": True,
+             "photos": []}]})
+    if path == "photos/ticket/T26120087/front1.jpg":
+        return FakeResp(content=JPEG)
+    if path == "photos/ticket/T26120087/back2.jpg":
+        return FakeResp(status=404, json_body={"detail": "No such photo (yet)."})
     if path == "live/cam9.jpg":
         return FakeResp(status=410, json_body={"detail": "Viewing stopped after 5 minutes. Click Watch to see it again."})
     return FakeResp(status=404, json_body={"detail": "no"})
@@ -348,6 +365,47 @@ class TestSecretManager(TTDBase):
             self.c.get("/TTD/api/live/state")
         self.assertEqual(sum("secretmanager" in u for u in calls), 1)   # fetched once, then cached
         ttd._secret.update(value=None, at=0)
+
+
+class TestTripsAndPhotos(TTDBase):
+    def test_needs_sign_in(self):
+        self.assertEqual(self.c.get("/TTD/api/trips").status_code, 401)
+        self.assertEqual(self.c.get("/TTD/api/photo/T26120087/front1.jpg").status_code, 401)
+
+    def test_day_trips_newest_first_without_test_trips(self):
+        self.login()
+        r = self.c.get("/TTD/api/trips?date=" + D0).get_json()
+        self.assertEqual([t["ticket"] for t in r["trips"]], ["T26120088", "T26120087"])
+        self.assertEqual(r["complete"], 1)
+        self.assertEqual(r["net_mt"], 9.46)
+        self.assertEqual(r["trips"][1]["photos"], ["front1", "back1", "front2", "back2"])   # weighing order
+        self.assertEqual(r["trips"][0]["photos"], ["front1"])          # odd names from the API are dropped
+        self.assertEqual(self.c.get("/TTD/api/trips?date=" + D1).get_json()["trips"], [])
+        future = (TODAY + timedelta(days=2)).isoformat()
+        self.assertEqual(self.c.get("/TTD/api/trips?date=" + future).status_code, 400)
+
+    def test_photo_pass_through_keeps_the_key_server_side(self):
+        self.login()
+        r = self.c.get("/TTD/api/photo/T26120087/front1.jpg")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.mimetype, "image/jpeg")
+        self.assertEqual(r.data, JPEG)
+        self.assertIn("private", r.headers["Cache-Control"])
+        self.assertNotIn("read-key", r.get_data(as_text=False).decode("latin-1"))
+        self.assertEqual(self.c.get("/TTD/api/photo/T26120087/back2.jpg").status_code, 404)
+
+    def test_photo_names_and_tickets_are_checked(self):
+        self.login()
+        for url in ("/TTD/api/photo/T26120087/evil.jpg", "/TTD/api/photo/T2612%2F..%2Fx/front1.jpg",
+                    "/TTD/api/photo/T26120087/front3.jpg"):
+            self.assertEqual(self.c.get(url).status_code, 404, url)
+
+    def test_trips_tab_on_page(self):
+        self.login()
+        page = self.c.get("/TTD").get_data(as_text=True)
+        self.assertIn('data-view="trips"', page)
+        self.assertIn('id="t-list"', page)
+        self.assertNotIn(' style="', page)          # CSP: no inline styles
 
 
 class TestOtherPagesUntouched(unittest.TestCase):

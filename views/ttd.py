@@ -7,6 +7,8 @@ Routes:
     GET      /TTD/api/overview     headline figures (awarded qty, trips today, cumulative per material)
     GET      /TTD/api/report       day-wise or month-wise table  ?view=day|month&from=YYYY-MM-DD&to=YYYY-MM-DD
     GET      /TTD/report.pdf       the same report as a PDF with both logos
+    GET      /TTD/api/trips        one day's trips with which photos exist  ?date=YYYY-MM-DD
+    GET      /TTD/api/photo/<ticket>/<name>.jpg   a trip photo (front1/back1 loaded, front2/back2 empty)
     GET      /TTD/api/live/state   remote camera view: station online?, live weight, cameras
     GET      /TTD/api/live/<cam>.jpg   newest camera picture (asking = watching for 12 s);
                                    ?start=1 is the Watch button; 410 once the 5-minute Watch is over
@@ -62,6 +64,8 @@ DISPOSED = ["Soil", "Inert", "CnD", "RDF", "Scrap"]
 IST = timezone(timedelta(hours=5, minutes=30))
 CAM_RE = re.compile(r"^(front|back|cam[3-9])$")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+TICKET_RE = re.compile(r"^[A-Za-z0-9-]{1,32}$")
+PHOTO_RE = re.compile(r"^(front|back)[12]?$")
 CSP = ("default-src 'self'; img-src 'self' blob: data:; style-src 'self'; script-src 'self'; "
        "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 
@@ -404,6 +408,57 @@ def api_overview():
 def api_report():
     a = request.args
     return _json_or_error(lambda: report(a.get("view", "day"), a.get("from"), a.get("to")))
+
+
+def _photo_order(name: str):
+    """Front then back of the loaded weighing (1), then of the empty one (2)."""
+    return (name[-1:] if name[-1:].isdigit() else "0", 0 if name.startswith("front") else 1)
+
+
+def trips(on: str | None) -> dict:
+    """One day's trips, newest first, with which photos exist. Test-mode trips are left out."""
+    on = on if on and DATE_RE.match(on) else _today().isoformat()
+    if date.fromisoformat(on) > _today():
+        raise ValueError("Pick today or an earlier day.")
+    data = adex_get("tickets", {"date": on}, ttl=20)
+    keep = ("ticket", "time_in", "vno", "material", "party", "gross_kg", "tare_kg", "net_kg", "status")
+    rows = []
+    for t in data.get("tickets") or []:
+        if t.get("test"):
+            continue
+        r = {k: t.get(k) for k in keep}
+        r["photos"] = sorted((p for p in (t.get("photos") or []) if PHOTO_RE.match(str(p))), key=_photo_order)
+        rows.append(r)
+    rows.sort(key=lambda r: (r["time_in"] or "", r["ticket"] or ""), reverse=True)
+    done = [r for r in rows if r["status"] == "complete"]
+    return {"date": on, "trips": rows, "complete": len(done),
+            "net_mt": round(sum(r["net_kg"] or 0 for r in done) / 1000, 2)}
+
+
+@bp.route("/TTD/api/trips")
+@ttd_login_required
+def api_trips():
+    return _json_or_error(lambda: trips(request.args.get("date")))
+
+
+@bp.route("/TTD/api/photo/<ticket>/<name>.jpg")
+@ttd_login_required
+def api_photo(ticket, name):
+    """A trip photo from the Adex cloud photo store, fetched with the server's key."""
+    if not TICKET_RE.match(ticket) or not PHOTO_RE.match(name):
+        return jsonify({"error": "No such photo."}), 404
+    try:
+        r = adex_get(f"photos/ticket/{ticket}/{name}.jpg", raw=True, timeout=10)
+    except AdexError as e:
+        return jsonify({"error": str(e)}), 503
+    if r.status_code == 404:
+        return jsonify({"error": "This photo has not reached the cloud yet."}), 404
+    if r.status_code == 503:
+        return jsonify({"error": "Photo storage is not set up in the weighbridge cloud yet."}), 503
+    if r.status_code != 200 or not r.content.startswith(b"\xff\xd8"):
+        return jsonify({"error": "No picture."}), 502
+    # photos never change once taken: let the signed-in browser keep them for a day
+    return Response(r.content, mimetype="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
 
 
 @bp.route("/TTD/api/live/state")
