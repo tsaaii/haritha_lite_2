@@ -469,7 +469,29 @@ def api_photo(ticket, name):
 WEEK_RE = re.compile(r"^\d{4}-W\d{2}$")
 
 
-def pdf_link(kind: str, arg: str) -> dict:
+def _asset_version() -> str:
+    """A short hash of the dashboard's script and styles. Added to their URLs so every deploy is
+    fetched fresh: App Engine and browsers keep /static files for 10 minutes, and a stale ttd.js
+    on a new page leaves new tabs blank."""
+    import hashlib
+    from pathlib import Path
+    h = hashlib.sha256()
+    for name in ("ttd.js", "ttd.css", "login.js"):
+        f = Path(__file__).resolve().parent.parent / "static" / "ttd" / name
+        if f.exists():
+            h.update(f.read_bytes())
+    return h.hexdigest()[:10]
+
+
+ASSET_V = _asset_version()
+
+
+@bp.context_processor
+def _asset_v():
+    return {"asset_v": ASSET_V}
+
+
+def pdf_link(kind: str, arg: str, to: str = "") -> dict:
     """A signed download link for a PDF the Adex API draws with the weighbridge PC's own code.
     The API keeps every finished PDF, so asking again is quick; the first draw of a day can take
     up to a minute while it collects the photos."""
@@ -481,6 +503,12 @@ def pdf_link(kind: str, arg: str) -> dict:
         if not WEEK_RE.match(arg or ""):
             raise ValueError("Pick a week.")
         path, params = "pdf/weekly", {"week": arg}
+    elif kind == "summary":     # the weighbridge PC's summary report: material, transfer party, all entries
+        if not DATE_RE.match(arg or "") or not DATE_RE.match(to or ""):
+            raise ValueError("Pick From and To dates.")
+        if not 0 <= (date.fromisoformat(to) - date.fromisoformat(arg)).days <= 366:
+            raise ValueError("Pick a range of up to a year, with From before To.")
+        path, params = "pdf/summary", {"from": arg, "to": to}
     elif kind == "slip":
         if not TICKET_RE.match(arg or "") or arg.upper().startswith("TEST-"):
             raise LookupError("No such slip.")
@@ -506,7 +534,7 @@ def pdf_link(kind: str, arg: str) -> dict:
 def api_pdf(kind, arg=None):
     a = request.args
     try:
-        return jsonify(pdf_link(kind, arg or a.get("date") or a.get("week") or ""))
+        return jsonify(pdf_link(kind, arg or a.get("date") or a.get("week") or a.get("from") or "", a.get("to") or ""))
     except LookupError as e:
         return jsonify({"error": str(e)}), 404
     except ValueError as e:

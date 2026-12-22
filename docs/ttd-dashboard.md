@@ -5,7 +5,7 @@ For Tirumala Tirupati Devasthanams officials. One sign-in, three tabs:
 | Tab | Shows |
 |---|---|
 | **Overview** | Awarded legacy quantity (51,290 MT) with processed, balance and % complete; trips today; cumulative inward processed; cumulative Soil, Inert, C&D, RDF and Scrap disposed. Refreshes every minute. |
-| **Reports** | Day-wise or month-wise table for any date range: trips and net MT per material, disposed total, grand total. **Download PDF** gives the same report with both logos. |
+| **Reports** | Day-wise or month-wise table for any date range: trips and net MT per material, disposed total, grand total. **Summary PDF** gives the weighbridge PC's summary report for the dates picked (material summary, by transfer party, all entries), drawn by the Adex cloud with the PC's own code. Below the table, **Weekly report PDF** gives the TTD-format weekly report for the week picked. |
 | **Live cameras** | The weighbridge cameras on demand, with the live weight. Each camera starts only when you click Watch and stops after 5 minutes. |
 
 Definitions (complete trips only, net weight):
