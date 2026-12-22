@@ -24,10 +24,11 @@
   function show(v) {
     current = v;
     document.querySelectorAll('.tab').forEach(function (b) { var on = b.dataset.view === v; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); });
-    ['overview', 'reports', 'cameras'].forEach(function (x) { $('v-' + x).hidden = x !== v; });
+    ['overview', 'reports', 'trips', 'cameras'].forEach(function (x) { $('v-' + x).hidden = x !== v; });
     showErr('');
     if (v === 'overview') loadOverview();
     if (v === 'reports') loadReport();
+    if (v === 'trips') loadTrips();
     if (v === 'cameras') camStart(); else camStopView();
   }
 
@@ -150,6 +151,99 @@
       $('r-table').innerHTML = head + '<tbody>' + (body || '<tr><td colspan="99" class="empty">No trips in these dates.</td></tr>') + '</tbody>' + foot;
     }).catch(function (e) { showErr(e.message); });
   }
+
+  // ------------------------------------------------------------------ PDFs drawn by the Adex cloud
+  // ISO weeks (Monday–Sunday), newest first, as the weighbridge PC numbers them.
+  function isoWeek(d) {
+    var t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+    var day = t.getUTCDay() || 7; t.setUTCDate(t.getUTCDate() + 4 - day);
+    var y = t.getUTCFullYear(), w = Math.ceil(((t - Date.UTC(y, 0, 1)) / 864e5 + 1) / 7);
+    return y + '-W' + (w < 10 ? '0' : '') + w;
+  }
+  var dm = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short' });
+  (function fillWeeks() {
+    var mon = new Date(); mon.setHours(12, 0, 0, 0); mon.setDate(mon.getDate() - ((mon.getDay() + 6) % 7));
+    var html = '';
+    for (var i = 0; i < 26; i++) {
+      var sun = new Date(mon); sun.setDate(mon.getDate() + 6);
+      html += '<option value="' + isoWeek(mon) + '">' + isoWeek(mon).slice(5) + ' · ' + dm.format(mon) + ' – ' + dm.format(sun) + ' ' + sun.getFullYear() +
+        (i === 0 ? ' (this week)' : '') + '</option>';
+      mon.setDate(mon.getDate() - 7);
+    }
+    $('w-week').innerHTML = html;
+    $('w-week').selectedIndex = 1;      // last full week
+  })();
+  function downloadPdf(b) {
+    var kind = b.dataset.pdf;
+    var arg = kind === 'slip' ? b.dataset.arg : kind === 'weekly' ? $('w-week').value : $('t-day').value;
+    var path = 'pdf/' + kind + (kind === 'slip' ? '/' + encodeURIComponent(arg) : '?' + (kind === 'weekly' ? 'week=' : 'date=') + encodeURIComponent(arg));
+    var label = b.textContent;
+    b.disabled = true; b.textContent = 'Preparing…';
+    var slow = setTimeout(function () { b.textContent = 'Collecting photos…'; }, 3000);
+    api(path).then(function (r) {
+      showErr(r.complete ? '' : 'Some photos are still uploading from the weighbridge; they are left blank in this PDF. Download again later for the full copy.');
+      location.href = r.url;        // short-lived signed link; it downloads as an attachment
+    }).catch(function (e) { showErr(e.message); }).then(function () {
+      clearTimeout(slow); b.disabled = false; b.textContent = label;
+    });
+  }
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest('[data-pdf]'); if (!b || b.disabled) return;
+    e.preventDefault(); e.stopPropagation(); downloadPdf(b);
+  });
+
+  // ------------------------------------------------------------------ trips & photos
+  var PHOTO_LABEL = { front1: 'Front · in (loaded)', back1: 'Back · in (loaded)', front2: 'Front · out (empty)', back2: 'Back · out (empty)' };
+  var kgf = function (v) { return v == null ? '—' : nf0.format(v) + ' kg'; };
+  function tripDay(delta) {
+    var d = $('t-day').value ? new Date($('t-day').value + 'T12:00:00') : new Date();
+    if (delta) d.setDate(d.getDate() + delta);
+    var today = new Date(); if (d > today) d = today;
+    $('t-day').value = iso(d); $('t-day').max = iso(today);
+    loadTrips();
+  }
+  function loadTrips() {
+    if (!$('t-day').value) { $('t-day').value = iso(new Date()); $('t-day').max = iso(new Date()); }
+    var day = $('t-day').value;
+    $('t-list').innerHTML = '<p class="muted">Loading…</p>';
+    return api('trips?date=' + encodeURIComponent(day)).then(function (r) {
+      if ($('t-day').value !== day) return;
+      showErr('');
+      $('t-sum').textContent = r.complete + ' complete trip' + (r.complete === 1 ? '' : 's') + ' · ' + mt(r.net_mt) + ' MT net';
+      if (!r.trips.length) { $('t-list').innerHTML = '<p class="muted empty-day">No trips on this day.</p>'; return; }
+      $('t-list').innerHTML = r.trips.map(function (t) {
+        var thumbs = t.photos.length ? t.photos.map(function (p) {
+          var full = '/TTD/api/photo/' + encodeURIComponent(t.ticket) + '/' + p + '.jpg';   // redirects to storage
+          var small = (t.thumbs || {})[p];                                                     // straight from storage
+          return '<button class="thumb" data-src="' + full + '" data-cap="' + esc(t.ticket + ' · ' + t.vno + ' · ' + (PHOTO_LABEL[p] || p)) + '">' +
+            (small ? '<img loading="lazy" src="' + esc(small) + '" alt="' + esc(PHOTO_LABEL[p] || p) + '">' : '<img alt="">') +
+            '<span>' + esc(PHOTO_LABEL[p] || p) + '</span></button>';
+        }).join('') : '<p class="muted no-photo">No photos for this trip.</p>';
+        return '<article class="trip card">' +
+          '<header><b>' + esc(t.ticket) + '</b><span class="muted">' + esc(t.time_in) + '</span><span class="vno">' + esc(t.vno) + '</span>' +
+          '<span class="grow"></span><span class="pill ' + (t.status === 'complete' ? 'pill--ok' : 'pill--off') + '">' + (t.status === 'complete' ? 'Net ' + kgf(t.net_kg) : 'Waiting for empty weight') + '</span>' +
+          (t.status === 'complete' ? '<button class="btn btn--ghost btn--sm" data-pdf="slip" data-arg="' + esc(t.ticket) + '">Slip</button>' : '') + '</header>' +
+          '<p class="trip-meta">' + esc(t.material) + ' · ' + esc(t.party) + ' · gross ' + kgf(t.gross_kg) + ' · tare ' + kgf(t.tare_kg) + '</p>' +
+          '<div class="thumbs">' + thumbs + '</div></article>';
+      }).join('');
+      $('t-list').querySelectorAll('.thumb img').forEach(function (img) {
+        if (!img.getAttribute('src')) { var b0 = img.parentNode; b0.classList.add('missing'); b0.disabled = true; img.remove(); b0.insertAdjacentHTML('afterbegin', '<i>Not in the cloud yet</i>'); return; }
+        img.addEventListener('error', function () { var b = img.parentNode; b.classList.add('missing'); b.disabled = true; img.remove(); b.insertAdjacentHTML('afterbegin', '<i>Not in the cloud yet</i>'); });
+      });
+    }).catch(function (e) { $('t-list').innerHTML = ''; showErr(e.message); });
+  }
+  $('t-day').addEventListener('change', function () { tripDay(0); });
+  $('t-prev').addEventListener('click', function () { tripDay(-1); });
+  $('t-next').addEventListener('click', function () { tripDay(1); });
+  $('t-list').addEventListener('click', function (e) {
+    var b = e.target.closest('.thumb'); if (!b || b.disabled) return;
+    $('lb-img').src = b.dataset.src; $('lb-img').alt = b.dataset.cap; $('lb-cap').textContent = b.dataset.cap;
+    $('lb').hidden = false; $('lb-x').focus();
+  });
+  function lbClose() { $('lb').hidden = true; $('lb-img').removeAttribute('src'); }
+  $('lb-x').addEventListener('click', lbClose);
+  $('lb').addEventListener('click', function (e) { if (e.target === $('lb')) lbClose(); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !$('lb').hidden) lbClose(); });
 
   // ------------------------------------------------------------------ live cameras (on demand)
   // Nothing streams until Watch is clicked. A watched camera asks for its newest picture about

@@ -7,6 +7,9 @@ Routes:
     GET      /TTD/api/overview     headline figures (awarded qty, trips today, cumulative per material)
     GET      /TTD/api/report       day-wise or month-wise table  ?view=day|month&from=YYYY-MM-DD&to=YYYY-MM-DD
     GET      /TTD/report.pdf       the same report as a PDF with both logos
+    GET      /TTD/api/trips        one day's trips with which photos exist  ?date=YYYY-MM-DD
+    GET      /TTD/api/photo/<ticket>/<name>.jpg   full-size trip photo: a redirect to a short-lived signed
+                                   Cloud Storage URL (front1/back1 loaded, front2/back2 empty)
     GET      /TTD/api/live/state   remote camera view: station online?, live weight, cameras
     GET      /TTD/api/live/<cam>.jpg   newest camera picture (asking = watching for 12 s);
                                    ?start=1 is the Watch button; 410 once the 5-minute Watch is over
@@ -62,7 +65,10 @@ DISPOSED = ["Soil", "Inert", "CnD", "RDF", "Scrap"]
 IST = timezone(timedelta(hours=5, minutes=30))
 CAM_RE = re.compile(r"^(front|back|cam[3-9])$")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-CSP = ("default-src 'self'; img-src 'self' blob: data:; style-src 'self'; script-src 'self'; "
+TICKET_RE = re.compile(r"^[A-Za-z0-9-]{1,32}$")
+PHOTO_RE = re.compile(r"^(front|back)[12]?$")
+# Trip photos load straight from Google Cloud Storage with short-lived signed URLs.
+CSP = ("default-src 'self'; img-src 'self' blob: data: https://storage.googleapis.com; style-src 'self'; script-src 'self'; "
        "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 
 
@@ -404,6 +410,109 @@ def api_overview():
 def api_report():
     a = request.args
     return _json_or_error(lambda: report(a.get("view", "day"), a.get("from"), a.get("to")))
+
+
+def _photo_order(name: str):
+    """Front then back of the loaded weighing (1), then of the empty one (2)."""
+    return (name[-1:] if name[-1:].isdigit() else "0", 0 if name.startswith("front") else 1)
+
+
+def trips(on: str | None) -> dict:
+    """One day's trips, newest first, with which photos exist. Test-mode trips are left out."""
+    on = on if on and DATE_RE.match(on) else _today().isoformat()
+    if date.fromisoformat(on) > _today():
+        raise ValueError("Pick today or an earlier day.")
+    data = adex_get("tickets", {"date": on}, ttl=20)
+    keep = ("ticket", "time_in", "vno", "material", "party", "gross_kg", "tare_kg", "net_kg", "status")
+    rows = []
+    for t in data.get("tickets") or []:
+        if t.get("test"):
+            continue
+        r = {k: t.get(k) for k in keep}
+        r["photos"] = sorted((p for p in (t.get("photos") or []) if PHOTO_RE.match(str(p))), key=_photo_order)
+        rows.append(r)
+    try:     # one call for the day's thumbnail URLs; photos load straight from Cloud Storage
+        thumbs = adex_get("photo-links", {"date": on}, ttl=600).get("photos") or {}
+    except AdexError:
+        thumbs = {}  # photo storage not set up yet: the trips still show, without pictures
+    for r in rows:
+        r["thumbs"] = {n: u for n, u in (thumbs.get(r["ticket"]) or {}).items()
+                       if n in r["photos"] and str(u).startswith("https://storage.googleapis.com/")}
+    rows.sort(key=lambda r: (r["time_in"] or "", r["ticket"] or ""), reverse=True)
+    done = [r for r in rows if r["status"] == "complete"]
+    return {"date": on, "trips": rows, "complete": len(done),
+            "net_mt": round(sum(r["net_kg"] or 0 for r in done) / 1000, 2)}
+
+
+@bp.route("/TTD/api/trips")
+@ttd_login_required
+def api_trips():
+    return _json_or_error(lambda: trips(request.args.get("date")))
+
+
+@bp.route("/TTD/api/photo/<ticket>/<name>.jpg")
+@ttd_login_required
+def api_photo(ticket, name):
+    """A trip photo from the Adex cloud photo store, fetched with the server's key."""
+    if not TICKET_RE.match(ticket) or not PHOTO_RE.match(name):
+        return jsonify({"error": "No such photo."}), 404
+    try:
+        r = adex_get(f"photo-link/ticket/{ticket}/{name}", {"size": "full"}, ttl=600, timeout=10)
+    except AdexError as e:
+        return jsonify({"error": str(e)}), 503
+    url = str(r.get("url") or "")
+    if not url.startswith("https://storage.googleapis.com/"):
+        return jsonify({"error": "No such photo."}), 404
+    return redirect(url, 302)
+
+
+WEEK_RE = re.compile(r"^\d{4}-W\d{2}$")
+
+
+def pdf_link(kind: str, arg: str) -> dict:
+    """A signed download link for a PDF the Adex API draws with the weighbridge PC's own code.
+    The API keeps every finished PDF, so asking again is quick; the first draw of a day can take
+    up to a minute while it collects the photos."""
+    if kind == "day-slips":
+        if not DATE_RE.match(arg or "") or date.fromisoformat(arg) > _today():
+            raise ValueError("Pick today or an earlier day.")
+        path, params = "pdf/day-slips", {"date": arg}
+    elif kind == "weekly":
+        if not WEEK_RE.match(arg or ""):
+            raise ValueError("Pick a week.")
+        path, params = "pdf/weekly", {"week": arg}
+    elif kind == "slip":
+        if not TICKET_RE.match(arg or "") or arg.upper().startswith("TEST-"):
+            raise LookupError("No such slip.")
+        path, params = f"pdf/slip/{arg}", {}
+    else:
+        raise LookupError("No such PDF.")
+    r = adex_get(path, params, raw=True, timeout=55)    # gunicorn kills a request at 60 s
+    if r.status_code == 404:
+        raise LookupError("Nothing to print for that " + ("trip." if kind == "slip" else "day." if kind == "day-slips" else "week."))
+    if r.status_code != 200:
+        raise AdexError(f"The weighbridge data service answered {r.status_code}.")
+    j = r.json()
+    url = str(j.get("url") or "")
+    if not url.startswith("https://storage.googleapis.com/"):
+        raise AdexError("The weighbridge data service gave an unexpected download link.")
+    return {"url": url, "filename": j.get("filename"), "cached": bool(j.get("cached")),
+            "complete": j.get("complete", True) is not False}
+
+
+@bp.route("/TTD/api/pdf/<kind>")
+@bp.route("/TTD/api/pdf/<kind>/<arg>")
+@ttd_login_required
+def api_pdf(kind, arg=None):
+    a = request.args
+    try:
+        return jsonify(pdf_link(kind, arg or a.get("date") or a.get("week") or ""))
+    except LookupError as e:
+        return jsonify({"error": str(e)}), 404
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    except AdexError as e:
+        return jsonify({"error": str(e)}), 503
 
 
 @bp.route("/TTD/api/live/state")

@@ -40,6 +40,9 @@ class FakeResp:
             raise RuntimeError(self.status_code)
 
 
+PDF_CALLS = []
+
+
 def fake_adex(url, params=None, headers=None, timeout=None):
     """Stands in for the Adex cloud API (adex-lite3/cloud)."""
     assert headers.get("X-Api-Key") == "read-key", "the read key must be sent from the server"
@@ -69,6 +72,42 @@ def fake_adex(url, params=None, headers=None, timeout=None):
     if path == "live/cam3.jpg":
         SEEN_PARAMS.append(dict(params))
         return FakeResp(content=JPEG, headers={"X-Age": "0.2"})
+    if path.startswith("pdf/"):
+        PDF_CALLS.append((path, dict(params), timeout))
+        sign = "https://storage.googleapis.com/b/ttd/pdf/x.pdf?X-Goog-Signature=abc"
+        if path == "pdf/day-slips":
+            if params.get("date") != D0:
+                return FakeResp(status=404, json_body={"detail": "No trips"})
+            return FakeResp(json_body={"url": sign, "cached": len(PDF_CALLS) > 1, "complete": False,
+                                       "filename": f"daily-slips-{D0}.pdf"})
+        if path == "pdf/weekly":
+            return FakeResp(json_body={"url": sign, "cached": True, "filename": "weekly.pdf"})
+        if path == "pdf/slip/T26120087":
+            return FakeResp(json_body={"url": sign, "cached": False, "filename": "slip-T26120087.pdf"})
+        if path == "pdf/slip/EVIL":
+            return FakeResp(json_body={"url": "https://evil.example/x.pdf"})
+        return FakeResp(status=404, json_body={"detail": "No such ticket"})
+    if path == "tickets":
+        if params.get("date") != D0:
+            return FakeResp(json_body={"site": "ttd", "date": params.get("date"), "tickets": []})
+        return FakeResp(json_body={"site": "ttd", "date": D0, "tickets": [
+            {"ticket": "T26120087", "date": D0, "time_in": "09:10", "vno": "AP 27 TT 5333", "material": "MSW",
+             "party": "On-site", "gross_kg": 23270, "tare_kg": 13810, "net_kg": 9460, "status": "complete",
+             "test": False, "photos": ["back1", "front1", "front2", "back2"]},
+            {"ticket": "T26120088", "date": D0, "time_in": "10:20", "vno": "AP 16 TX 9777", "material": "MSW",
+             "party": "On-site", "gross_kg": 22000, "tare_kg": None, "net_kg": None, "status": "pending",
+             "test": False, "photos": ["front1", "evil<x>"]},
+            {"ticket": "TEST-T26120001", "date": D0, "time_in": "11:00", "vno": "AP 01 T 0101", "material": "MSW",
+             "party": "On-site", "gross_kg": 190, "tare_kg": 90, "net_kg": 100, "status": "complete", "test": True,
+             "photos": []}]})
+    if path == "photo-links":
+        return FakeResp(json_body={"site": "ttd", "date": params.get("date"), "photos": {
+            "T26120087": {n: f"https://storage.googleapis.com/b/ttd/ticket/T26120087/{n}.thumb.jpg?X-Goog-Signature=s"
+                          for n in ("front1", "back1", "front2")},
+            "T26120088": {"front1": "https://evil.example/x.jpg"}}})
+    if path.startswith("photo-link/ticket/T26120087/"):
+        n = path.rsplit("/", 1)[1]
+        return FakeResp(json_body={"url": f"https://storage.googleapis.com/b/ttd/ticket/T26120087/{n}.jpg?X-Goog-Signature=f"})
     if path == "live/cam9.jpg":
         return FakeResp(status=410, json_body={"detail": "Viewing stopped after 5 minutes. Click Watch to see it again."})
     return FakeResp(status=404, json_body={"detail": "no"})
@@ -348,6 +387,124 @@ class TestSecretManager(TTDBase):
             self.c.get("/TTD/api/live/state")
         self.assertEqual(sum("secretmanager" in u for u in calls), 1)   # fetched once, then cached
         ttd._secret.update(value=None, at=0)
+
+
+class TestTripsAndPhotos(TTDBase):
+    def test_needs_sign_in(self):
+        self.assertEqual(self.c.get("/TTD/api/trips").status_code, 401)
+        self.assertEqual(self.c.get("/TTD/api/photo/T26120087/front1.jpg").status_code, 401)
+
+    def test_day_trips_newest_first_without_test_trips(self):
+        self.login()
+        r = self.c.get("/TTD/api/trips?date=" + D0).get_json()
+        self.assertEqual([t["ticket"] for t in r["trips"]], ["T26120088", "T26120087"])
+        self.assertEqual(r["complete"], 1)
+        self.assertEqual(r["net_mt"], 9.46)
+        self.assertEqual(r["trips"][1]["photos"], ["front1", "back1", "front2", "back2"])   # weighing order
+        self.assertEqual(r["trips"][0]["photos"], ["front1"])          # odd names from the API are dropped
+        self.assertEqual(self.c.get("/TTD/api/trips?date=" + D1).get_json()["trips"], [])
+        future = (TODAY + timedelta(days=2)).isoformat()
+        self.assertEqual(self.c.get("/TTD/api/trips?date=" + future).status_code, 400)
+
+    def test_thumbnails_come_signed_from_storage(self):
+        self.login()
+        r = self.c.get("/TTD/api/trips?date=" + D0).get_json()
+        t87 = next(t for t in r["trips"] if t["ticket"] == "T26120087")
+        self.assertEqual(set(t87["thumbs"]), {"front1", "back1", "front2"})     # back2 not uploaded yet
+        self.assertTrue(all(u.startswith("https://storage.googleapis.com/") for u in t87["thumbs"].values()))
+        t88 = next(t for t in r["trips"] if t["ticket"] == "T26120088")
+        self.assertEqual(t88["thumbs"], {})                                    # never a non-storage URL
+        csp = self.c.get("/TTD").headers["Content-Security-Policy"]
+        self.assertIn("img-src 'self' blob: data: https://storage.googleapis.com", csp)
+
+    def test_full_photo_redirects_to_signed_storage_url_key_stays_server_side(self):
+        self.login()
+        r = self.c.get("/TTD/api/photo/T26120087/front1.jpg")
+        self.assertEqual(r.status_code, 302)
+        self.assertTrue(r.headers["Location"].startswith("https://storage.googleapis.com/"))
+        self.assertNotIn("read-key", r.headers["Location"])
+
+    def test_no_photo_storage_yet_still_lists_trips(self):
+        self.login()
+        orig = fake_adex
+
+        def no_photos(url, params=None, headers=None, timeout=None):
+            if "/photo-links" in url or "/photo-link/" in url:
+                return FakeResp(status=503, json_body={"detail": "Photo storage is not set up"})
+            return orig(url, params, headers, timeout)
+        with mock.patch("views.ttd.requests.get", side_effect=no_photos):
+            ttd._cache.clear()
+            r = self.c.get("/TTD/api/trips?date=" + D0)
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(r.get_json()["trips"][1]["thumbs"], {})
+            self.assertEqual(self.c.get("/TTD/api/photo/T26120087/front1.jpg").status_code, 503)
+
+    def test_photo_names_and_tickets_are_checked(self):
+        self.login()
+        for url in ("/TTD/api/photo/T26120087/evil.jpg", "/TTD/api/photo/T2612%2F..%2Fx/front1.jpg",
+                    "/TTD/api/photo/T26120087/front3.jpg"):
+            self.assertEqual(self.c.get(url).status_code, 404, url)
+
+    def test_trips_tab_on_page(self):
+        self.login()
+        page = self.c.get("/TTD").get_data(as_text=True)
+        self.assertIn('data-view="trips"', page)
+        self.assertIn('id="t-list"', page)
+        self.assertNotIn(' style="', page)          # CSP: no inline styles
+
+
+class TestPdfDownloads(TTDBase):
+    def setUp(self):
+        super().setUp()
+        PDF_CALLS.clear()
+
+    def test_needs_sign_in(self):
+        self.assertEqual(self.c.get("/TTD/api/pdf/day-slips?date=" + D0).status_code, 401)
+        self.assertEqual(PDF_CALLS, [])
+
+    def test_day_slips_link_comes_from_the_adex_api(self):
+        self.login()
+        r = self.c.get("/TTD/api/pdf/day-slips?date=" + D0)
+        self.assertEqual(r.status_code, 200)
+        j = r.get_json()
+        self.assertTrue(j["url"].startswith("https://storage.googleapis.com/"))
+        self.assertEqual(j["complete"], False)               # photos still uploading: the page says so
+        self.assertNotIn("read-key", r.get_data(as_text=True))
+        self.assertEqual(PDF_CALLS[0][:2], ("pdf/day-slips", {"date": D0}))
+        self.assertLess(PDF_CALLS[0][2], 60)                 # inside gunicorn's 60 s limit
+        self.c.get("/TTD/api/pdf/day-slips?date=" + D0)
+        self.assertEqual(len(PDF_CALLS), 2)                  # never cached here: the API's cache knows when trips change
+        self.assertEqual(self.c.get("/TTD/api/pdf/day-slips?date=" + D1).status_code, 404)
+
+    def test_slip_and_weekly(self):
+        self.login()
+        self.assertEqual(self.c.get("/TTD/api/pdf/slip/T26120087").get_json()["filename"], "slip-T26120087.pdf")
+        self.assertEqual(self.c.get("/TTD/api/pdf/weekly?week=2026-W51").get_json()["cached"], True)
+        self.assertEqual(PDF_CALLS[-1][:2], ("pdf/weekly", {"week": "2026-W51"}))
+        self.assertEqual(self.c.get("/TTD/api/pdf/slip/NOPE").status_code, 404)
+
+    def test_inputs_are_checked_before_calling_the_api(self):
+        self.login()
+        future = (TODAY + timedelta(days=2)).isoformat()
+        for url, code in (("/TTD/api/pdf/day-slips?date=" + future, 400), ("/TTD/api/pdf/day-slips?date=x", 400),
+                          ("/TTD/api/pdf/weekly?week=2026-51", 400), ("/TTD/api/pdf/slip/TEST-T26120001", 404),
+                          ("/TTD/api/pdf/slip/a%2F..%2Fb", 404), ("/TTD/api/pdf/other?date=" + D0, 404)):
+            self.assertEqual(self.c.get(url).status_code, code, url)
+        self.assertEqual(PDF_CALLS, [])
+
+    def test_only_storage_links_are_passed_on(self):
+        self.login()
+        r = self.c.get("/TTD/api/pdf/slip/EVIL")
+        self.assertEqual(r.status_code, 503)
+        self.assertNotIn("evil.example", r.get_data(as_text=True))
+
+    def test_buttons_on_page(self):
+        self.login()
+        page = self.c.get("/TTD").get_data(as_text=True)
+        self.assertIn('data-pdf="day-slips"', page)
+        self.assertIn('data-pdf="weekly"', page)
+        self.assertIn('id="w-week"', page)
+        self.assertNotIn(' style="', page)
 
 
 class TestOtherPagesUntouched(unittest.TestCase):
