@@ -105,6 +105,13 @@
       <div class="table-scroll"><table id="r-table"></table></div>
     </div>
     <p class="fine">Net weights in MT. MSW is the legacy waste processed (inward); Soil, Inert, C&amp;D, RDF and Scrap are disposals. Complete trips only.</p>
+    <div class="toolbar weekly-bar">
+      <b>Weekly report</b>
+      <label class="inline">Week <select id="w-week"></select></label>
+      <span class="grow"></span>
+      <button class="btn btn--primary" id="w-pdf" data-pdf="weekly">Weekly report PDF</button>
+    </div>
+    <p class="fine">The weekly report in the TTD format, the same as the weighbridge PC prints: awarded quantity, cumulative inward processed, remaining, and disposals.</p>
   </section>
 
   <!-- ===================== Trips & photos ===================== -->
@@ -115,9 +122,10 @@
       <button class="btn btn--ghost btn--sm" id="t-next" aria-label="Next day">Next day ›</button>
       <span class="grow"></span>
       <span id="t-sum" class="pill pill--off">—</span>
+      <button class="btn btn--primary btn--sm" id="t-pdf" data-pdf="day-slips">Day slips PDF</button>
     </div>
     <div class="trips" id="t-list"></div>
-    <p class="fine">Photos taken at the weighbridge: front and back as the vehicle came in loaded, and again when it went out empty. They appear a few minutes after each trip. Click a photo to enlarge it.</p>
+    <p class="fine">Photos taken at the weighbridge: front and back as the vehicle came in loaded, and again when it went out empty. They appear a few minutes after each trip. Click a photo to enlarge it. Slips are the same as the weighbridge PC prints; the first download of a day can take up to a minute, later ones are quick.</p>
   </section>
   <div class="lightbox" id="lb" hidden role="dialog" aria-modal="true" aria-label="Photo">
     <figure><img id="lb-img" alt=""><figcaption id="lb-cap"></figcaption></figure>

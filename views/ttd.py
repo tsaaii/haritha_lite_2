@@ -466,6 +466,55 @@ def api_photo(ticket, name):
     return redirect(url, 302)
 
 
+WEEK_RE = re.compile(r"^\d{4}-W\d{2}$")
+
+
+def pdf_link(kind: str, arg: str) -> dict:
+    """A signed download link for a PDF the Adex API draws with the weighbridge PC's own code.
+    The API keeps every finished PDF, so asking again is quick; the first draw of a day can take
+    up to a minute while it collects the photos."""
+    if kind == "day-slips":
+        if not DATE_RE.match(arg or "") or date.fromisoformat(arg) > _today():
+            raise ValueError("Pick today or an earlier day.")
+        path, params = "pdf/day-slips", {"date": arg}
+    elif kind == "weekly":
+        if not WEEK_RE.match(arg or ""):
+            raise ValueError("Pick a week.")
+        path, params = "pdf/weekly", {"week": arg}
+    elif kind == "slip":
+        if not TICKET_RE.match(arg or "") or arg.upper().startswith("TEST-"):
+            raise LookupError("No such slip.")
+        path, params = f"pdf/slip/{arg}", {}
+    else:
+        raise LookupError("No such PDF.")
+    r = adex_get(path, params, raw=True, timeout=55)    # gunicorn kills a request at 60 s
+    if r.status_code == 404:
+        raise LookupError("Nothing to print for that " + ("trip." if kind == "slip" else "day." if kind == "day-slips" else "week."))
+    if r.status_code != 200:
+        raise AdexError(f"The weighbridge data service answered {r.status_code}.")
+    j = r.json()
+    url = str(j.get("url") or "")
+    if not url.startswith("https://storage.googleapis.com/"):
+        raise AdexError("The weighbridge data service gave an unexpected download link.")
+    return {"url": url, "filename": j.get("filename"), "cached": bool(j.get("cached")),
+            "complete": j.get("complete", True) is not False}
+
+
+@bp.route("/TTD/api/pdf/<kind>")
+@bp.route("/TTD/api/pdf/<kind>/<arg>")
+@ttd_login_required
+def api_pdf(kind, arg=None):
+    a = request.args
+    try:
+        return jsonify(pdf_link(kind, arg or a.get("date") or a.get("week") or ""))
+    except LookupError as e:
+        return jsonify({"error": str(e)}), 404
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    except AdexError as e:
+        return jsonify({"error": str(e)}), 503
+
+
 @bp.route("/TTD/api/live/state")
 @ttd_login_required
 def api_live_state():

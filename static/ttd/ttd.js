@@ -152,6 +152,46 @@
     }).catch(function (e) { showErr(e.message); });
   }
 
+  // ------------------------------------------------------------------ PDFs drawn by the Adex cloud
+  // ISO weeks (Monday–Sunday), newest first, as the weighbridge PC numbers them.
+  function isoWeek(d) {
+    var t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+    var day = t.getUTCDay() || 7; t.setUTCDate(t.getUTCDate() + 4 - day);
+    var y = t.getUTCFullYear(), w = Math.ceil(((t - Date.UTC(y, 0, 1)) / 864e5 + 1) / 7);
+    return y + '-W' + (w < 10 ? '0' : '') + w;
+  }
+  var dm = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short' });
+  (function fillWeeks() {
+    var mon = new Date(); mon.setHours(12, 0, 0, 0); mon.setDate(mon.getDate() - ((mon.getDay() + 6) % 7));
+    var html = '';
+    for (var i = 0; i < 26; i++) {
+      var sun = new Date(mon); sun.setDate(mon.getDate() + 6);
+      html += '<option value="' + isoWeek(mon) + '">' + isoWeek(mon).slice(5) + ' · ' + dm.format(mon) + ' – ' + dm.format(sun) + ' ' + sun.getFullYear() +
+        (i === 0 ? ' (this week)' : '') + '</option>';
+      mon.setDate(mon.getDate() - 7);
+    }
+    $('w-week').innerHTML = html;
+    $('w-week').selectedIndex = 1;      // last full week
+  })();
+  function downloadPdf(b) {
+    var kind = b.dataset.pdf;
+    var arg = kind === 'slip' ? b.dataset.arg : kind === 'weekly' ? $('w-week').value : $('t-day').value;
+    var path = 'pdf/' + kind + (kind === 'slip' ? '/' + encodeURIComponent(arg) : '?' + (kind === 'weekly' ? 'week=' : 'date=') + encodeURIComponent(arg));
+    var label = b.textContent;
+    b.disabled = true; b.textContent = 'Preparing…';
+    var slow = setTimeout(function () { b.textContent = 'Collecting photos…'; }, 3000);
+    api(path).then(function (r) {
+      showErr(r.complete ? '' : 'Some photos are still uploading from the weighbridge; they are left blank in this PDF. Download again later for the full copy.');
+      location.href = r.url;        // short-lived signed link; it downloads as an attachment
+    }).catch(function (e) { showErr(e.message); }).then(function () {
+      clearTimeout(slow); b.disabled = false; b.textContent = label;
+    });
+  }
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest('[data-pdf]'); if (!b || b.disabled) return;
+    e.preventDefault(); e.stopPropagation(); downloadPdf(b);
+  });
+
   // ------------------------------------------------------------------ trips & photos
   var PHOTO_LABEL = { front1: 'Front · in (loaded)', back1: 'Back · in (loaded)', front2: 'Front · out (empty)', back2: 'Back · out (empty)' };
   var kgf = function (v) { return v == null ? '—' : nf0.format(v) + ' kg'; };
@@ -181,7 +221,8 @@
         }).join('') : '<p class="muted no-photo">No photos for this trip.</p>';
         return '<article class="trip card">' +
           '<header><b>' + esc(t.ticket) + '</b><span class="muted">' + esc(t.time_in) + '</span><span class="vno">' + esc(t.vno) + '</span>' +
-          '<span class="grow"></span><span class="pill ' + (t.status === 'complete' ? 'pill--ok' : 'pill--off') + '">' + (t.status === 'complete' ? 'Net ' + kgf(t.net_kg) : 'Waiting for empty weight') + '</span></header>' +
+          '<span class="grow"></span><span class="pill ' + (t.status === 'complete' ? 'pill--ok' : 'pill--off') + '">' + (t.status === 'complete' ? 'Net ' + kgf(t.net_kg) : 'Waiting for empty weight') + '</span>' +
+          (t.status === 'complete' ? '<button class="btn btn--ghost btn--sm" data-pdf="slip" data-arg="' + esc(t.ticket) + '">Slip</button>' : '') + '</header>' +
           '<p class="trip-meta">' + esc(t.material) + ' · ' + esc(t.party) + ' · gross ' + kgf(t.gross_kg) + ' · tare ' + kgf(t.tare_kg) + '</p>' +
           '<div class="thumbs">' + thumbs + '</div></article>';
       }).join('');

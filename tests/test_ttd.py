@@ -40,6 +40,9 @@ class FakeResp:
             raise RuntimeError(self.status_code)
 
 
+PDF_CALLS = []
+
+
 def fake_adex(url, params=None, headers=None, timeout=None):
     """Stands in for the Adex cloud API (adex-lite3/cloud)."""
     assert headers.get("X-Api-Key") == "read-key", "the read key must be sent from the server"
@@ -69,6 +72,21 @@ def fake_adex(url, params=None, headers=None, timeout=None):
     if path == "live/cam3.jpg":
         SEEN_PARAMS.append(dict(params))
         return FakeResp(content=JPEG, headers={"X-Age": "0.2"})
+    if path.startswith("pdf/"):
+        PDF_CALLS.append((path, dict(params), timeout))
+        sign = "https://storage.googleapis.com/b/ttd/pdf/x.pdf?X-Goog-Signature=abc"
+        if path == "pdf/day-slips":
+            if params.get("date") != D0:
+                return FakeResp(status=404, json_body={"detail": "No trips"})
+            return FakeResp(json_body={"url": sign, "cached": len(PDF_CALLS) > 1, "complete": False,
+                                       "filename": f"daily-slips-{D0}.pdf"})
+        if path == "pdf/weekly":
+            return FakeResp(json_body={"url": sign, "cached": True, "filename": "weekly.pdf"})
+        if path == "pdf/slip/T26120087":
+            return FakeResp(json_body={"url": sign, "cached": False, "filename": "slip-T26120087.pdf"})
+        if path == "pdf/slip/EVIL":
+            return FakeResp(json_body={"url": "https://evil.example/x.pdf"})
+        return FakeResp(status=404, json_body={"detail": "No such ticket"})
     if path == "tickets":
         if params.get("date") != D0:
             return FakeResp(json_body={"site": "ttd", "date": params.get("date"), "tickets": []})
@@ -433,6 +451,60 @@ class TestTripsAndPhotos(TTDBase):
         self.assertIn('data-view="trips"', page)
         self.assertIn('id="t-list"', page)
         self.assertNotIn(' style="', page)          # CSP: no inline styles
+
+
+class TestPdfDownloads(TTDBase):
+    def setUp(self):
+        super().setUp()
+        PDF_CALLS.clear()
+
+    def test_needs_sign_in(self):
+        self.assertEqual(self.c.get("/TTD/api/pdf/day-slips?date=" + D0).status_code, 401)
+        self.assertEqual(PDF_CALLS, [])
+
+    def test_day_slips_link_comes_from_the_adex_api(self):
+        self.login()
+        r = self.c.get("/TTD/api/pdf/day-slips?date=" + D0)
+        self.assertEqual(r.status_code, 200)
+        j = r.get_json()
+        self.assertTrue(j["url"].startswith("https://storage.googleapis.com/"))
+        self.assertEqual(j["complete"], False)               # photos still uploading: the page says so
+        self.assertNotIn("read-key", r.get_data(as_text=True))
+        self.assertEqual(PDF_CALLS[0][:2], ("pdf/day-slips", {"date": D0}))
+        self.assertLess(PDF_CALLS[0][2], 60)                 # inside gunicorn's 60 s limit
+        self.c.get("/TTD/api/pdf/day-slips?date=" + D0)
+        self.assertEqual(len(PDF_CALLS), 2)                  # never cached here: the API's cache knows when trips change
+        self.assertEqual(self.c.get("/TTD/api/pdf/day-slips?date=" + D1).status_code, 404)
+
+    def test_slip_and_weekly(self):
+        self.login()
+        self.assertEqual(self.c.get("/TTD/api/pdf/slip/T26120087").get_json()["filename"], "slip-T26120087.pdf")
+        self.assertEqual(self.c.get("/TTD/api/pdf/weekly?week=2026-W51").get_json()["cached"], True)
+        self.assertEqual(PDF_CALLS[-1][:2], ("pdf/weekly", {"week": "2026-W51"}))
+        self.assertEqual(self.c.get("/TTD/api/pdf/slip/NOPE").status_code, 404)
+
+    def test_inputs_are_checked_before_calling_the_api(self):
+        self.login()
+        future = (TODAY + timedelta(days=2)).isoformat()
+        for url, code in (("/TTD/api/pdf/day-slips?date=" + future, 400), ("/TTD/api/pdf/day-slips?date=x", 400),
+                          ("/TTD/api/pdf/weekly?week=2026-51", 400), ("/TTD/api/pdf/slip/TEST-T26120001", 404),
+                          ("/TTD/api/pdf/slip/a%2F..%2Fb", 404), ("/TTD/api/pdf/other?date=" + D0, 404)):
+            self.assertEqual(self.c.get(url).status_code, code, url)
+        self.assertEqual(PDF_CALLS, [])
+
+    def test_only_storage_links_are_passed_on(self):
+        self.login()
+        r = self.c.get("/TTD/api/pdf/slip/EVIL")
+        self.assertEqual(r.status_code, 503)
+        self.assertNotIn("evil.example", r.get_data(as_text=True))
+
+    def test_buttons_on_page(self):
+        self.login()
+        page = self.c.get("/TTD").get_data(as_text=True)
+        self.assertIn('data-pdf="day-slips"', page)
+        self.assertIn('data-pdf="weekly"', page)
+        self.assertIn('id="w-week"', page)
+        self.assertNotIn(' style="', page)
 
 
 class TestOtherPagesUntouched(unittest.TestCase):
