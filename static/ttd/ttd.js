@@ -173,9 +173,11 @@
       if (!r.trips.length) { $('t-list').innerHTML = '<p class="muted empty-day">No trips on this day.</p>'; return; }
       $('t-list').innerHTML = r.trips.map(function (t) {
         var thumbs = t.photos.length ? t.photos.map(function (p) {
-          var src = '/TTD/api/photo/' + encodeURIComponent(t.ticket) + '/' + p + '.jpg';
-          return '<button class="thumb" data-src="' + src + '" data-cap="' + esc(t.ticket + ' · ' + t.vno + ' · ' + (PHOTO_LABEL[p] || p)) + '">' +
-            '<img loading="lazy" src="' + src + '" alt="' + esc(PHOTO_LABEL[p] || p) + '"><span>' + esc(PHOTO_LABEL[p] || p) + '</span></button>';
+          var full = '/TTD/api/photo/' + encodeURIComponent(t.ticket) + '/' + p + '.jpg';   // redirects to storage
+          var small = (t.thumbs || {})[p];                                                     // straight from storage
+          return '<button class="thumb" data-src="' + full + '" data-cap="' + esc(t.ticket + ' · ' + t.vno + ' · ' + (PHOTO_LABEL[p] || p)) + '">' +
+            (small ? '<img loading="lazy" src="' + esc(small) + '" alt="' + esc(PHOTO_LABEL[p] || p) + '">' : '<img alt="">') +
+            '<span>' + esc(PHOTO_LABEL[p] || p) + '</span></button>';
         }).join('') : '<p class="muted no-photo">No photos for this trip.</p>';
         return '<article class="trip card">' +
           '<header><b>' + esc(t.ticket) + '</b><span class="muted">' + esc(t.time_in) + '</span><span class="vno">' + esc(t.vno) + '</span>' +
@@ -184,6 +186,7 @@
           '<div class="thumbs">' + thumbs + '</div></article>';
       }).join('');
       $('t-list').querySelectorAll('.thumb img').forEach(function (img) {
+        if (!img.getAttribute('src')) { var b0 = img.parentNode; b0.classList.add('missing'); b0.disabled = true; img.remove(); b0.insertAdjacentHTML('afterbegin', '<i>Not in the cloud yet</i>'); return; }
         img.addEventListener('error', function () { var b = img.parentNode; b.classList.add('missing'); b.disabled = true; img.remove(); b.insertAdjacentHTML('afterbegin', '<i>Not in the cloud yet</i>'); });
       });
     }).catch(function (e) { $('t-list').innerHTML = ''; showErr(e.message); });

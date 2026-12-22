@@ -82,10 +82,14 @@ def fake_adex(url, params=None, headers=None, timeout=None):
             {"ticket": "TEST-T26120001", "date": D0, "time_in": "11:00", "vno": "AP 01 T 0101", "material": "MSW",
              "party": "On-site", "gross_kg": 190, "tare_kg": 90, "net_kg": 100, "status": "complete", "test": True,
              "photos": []}]})
-    if path == "photos/ticket/T26120087/front1.jpg":
-        return FakeResp(content=JPEG)
-    if path == "photos/ticket/T26120087/back2.jpg":
-        return FakeResp(status=404, json_body={"detail": "No such photo (yet)."})
+    if path == "photo-links":
+        return FakeResp(json_body={"site": "ttd", "date": params.get("date"), "photos": {
+            "T26120087": {n: f"https://storage.googleapis.com/b/ttd/ticket/T26120087/{n}.thumb.jpg?X-Goog-Signature=s"
+                          for n in ("front1", "back1", "front2")},
+            "T26120088": {"front1": "https://evil.example/x.jpg"}}})
+    if path.startswith("photo-link/ticket/T26120087/"):
+        n = path.rsplit("/", 1)[1]
+        return FakeResp(json_body={"url": f"https://storage.googleapis.com/b/ttd/ticket/T26120087/{n}.jpg?X-Goog-Signature=f"})
     if path == "live/cam9.jpg":
         return FakeResp(status=410, json_body={"detail": "Viewing stopped after 5 minutes. Click Watch to see it again."})
     return FakeResp(status=404, json_body={"detail": "no"})
@@ -384,15 +388,38 @@ class TestTripsAndPhotos(TTDBase):
         future = (TODAY + timedelta(days=2)).isoformat()
         self.assertEqual(self.c.get("/TTD/api/trips?date=" + future).status_code, 400)
 
-    def test_photo_pass_through_keeps_the_key_server_side(self):
+    def test_thumbnails_come_signed_from_storage(self):
+        self.login()
+        r = self.c.get("/TTD/api/trips?date=" + D0).get_json()
+        t87 = next(t for t in r["trips"] if t["ticket"] == "T26120087")
+        self.assertEqual(set(t87["thumbs"]), {"front1", "back1", "front2"})     # back2 not uploaded yet
+        self.assertTrue(all(u.startswith("https://storage.googleapis.com/") for u in t87["thumbs"].values()))
+        t88 = next(t for t in r["trips"] if t["ticket"] == "T26120088")
+        self.assertEqual(t88["thumbs"], {})                                    # never a non-storage URL
+        csp = self.c.get("/TTD").headers["Content-Security-Policy"]
+        self.assertIn("img-src 'self' blob: data: https://storage.googleapis.com", csp)
+
+    def test_full_photo_redirects_to_signed_storage_url_key_stays_server_side(self):
         self.login()
         r = self.c.get("/TTD/api/photo/T26120087/front1.jpg")
-        self.assertEqual(r.status_code, 200)
-        self.assertEqual(r.mimetype, "image/jpeg")
-        self.assertEqual(r.data, JPEG)
-        self.assertIn("private", r.headers["Cache-Control"])
-        self.assertNotIn("read-key", r.get_data(as_text=False).decode("latin-1"))
-        self.assertEqual(self.c.get("/TTD/api/photo/T26120087/back2.jpg").status_code, 404)
+        self.assertEqual(r.status_code, 302)
+        self.assertTrue(r.headers["Location"].startswith("https://storage.googleapis.com/"))
+        self.assertNotIn("read-key", r.headers["Location"])
+
+    def test_no_photo_storage_yet_still_lists_trips(self):
+        self.login()
+        orig = fake_adex
+
+        def no_photos(url, params=None, headers=None, timeout=None):
+            if "/photo-links" in url or "/photo-link/" in url:
+                return FakeResp(status=503, json_body={"detail": "Photo storage is not set up"})
+            return orig(url, params, headers, timeout)
+        with mock.patch("views.ttd.requests.get", side_effect=no_photos):
+            ttd._cache.clear()
+            r = self.c.get("/TTD/api/trips?date=" + D0)
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(r.get_json()["trips"][1]["thumbs"], {})
+            self.assertEqual(self.c.get("/TTD/api/photo/T26120087/front1.jpg").status_code, 503)
 
     def test_photo_names_and_tickets_are_checked(self):
         self.login()

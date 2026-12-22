@@ -76,7 +76,10 @@ yet* until then, or for trips weighed before photo upload was switched on.
 
 Needs the Adex cloud deployed with its photo bucket (running `adex-lite3/cloud/deploy.sh` again
 creates it) and *Upload photos* on at the weighbridge PC (⚙ → Site and logins → 77 Cloud sync).
-Photos go through this server (`/TTD/api/photo/<ticket>/<name>.jpg`), so the read key stays private.
+This server asks the Adex API for short-lived signed links (one call for a day's thumbnails); the
+browser then loads the pictures straight from Google Cloud Storage, so they are quick and the API
+carries no photo bytes. The read key never reaches the browser; a full-size photo is
+`/TTD/api/photo/<ticket>/<name>.jpg`, which redirects to a fresh signed link.
 
 ## Setup (once)
 
@@ -109,9 +112,9 @@ curl -H "X-Api-Key: $KEY" "$API/v1/sites/ttd/totals"
 # per-day totals for a range (up to 5 years); sum by month for month-wise
 curl -H "X-Api-Key: $KEY" "$API/v1/sites/ttd/summary?from=2026-10-01&to=2026-10-31"
 
-# one trip's photos: which exist, then a picture
-curl -H "X-Api-Key: $KEY" "$API/v1/sites/ttd/photos/ticket/T26120087"
-curl -H "X-Api-Key: $KEY" -o front1.jpg "$API/v1/sites/ttd/photos/ticket/T26120087/front1.jpg"
+# photos: a day's thumbnail links, or one full-size link (signed, valid for an hour)
+curl -H "X-Api-Key: $KEY" "$API/v1/sites/ttd/photo-links?date=2026-12-20"
+curl -H "X-Api-Key: $KEY" "$API/v1/sites/ttd/photo-link/ticket/T26120087/front1?size=full"
 
 # every trip on one day
 curl -H "X-Api-Key: $KEY" "$API/v1/sites/ttd/tickets?date=2026-11-02"

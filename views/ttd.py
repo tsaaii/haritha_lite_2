@@ -8,7 +8,8 @@ Routes:
     GET      /TTD/api/report       day-wise or month-wise table  ?view=day|month&from=YYYY-MM-DD&to=YYYY-MM-DD
     GET      /TTD/report.pdf       the same report as a PDF with both logos
     GET      /TTD/api/trips        one day's trips with which photos exist  ?date=YYYY-MM-DD
-    GET      /TTD/api/photo/<ticket>/<name>.jpg   a trip photo (front1/back1 loaded, front2/back2 empty)
+    GET      /TTD/api/photo/<ticket>/<name>.jpg   full-size trip photo: a redirect to a short-lived signed
+                                   Cloud Storage URL (front1/back1 loaded, front2/back2 empty)
     GET      /TTD/api/live/state   remote camera view: station online?, live weight, cameras
     GET      /TTD/api/live/<cam>.jpg   newest camera picture (asking = watching for 12 s);
                                    ?start=1 is the Watch button; 410 once the 5-minute Watch is over
@@ -66,7 +67,8 @@ CAM_RE = re.compile(r"^(front|back|cam[3-9])$")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 TICKET_RE = re.compile(r"^[A-Za-z0-9-]{1,32}$")
 PHOTO_RE = re.compile(r"^(front|back)[12]?$")
-CSP = ("default-src 'self'; img-src 'self' blob: data:; style-src 'self'; script-src 'self'; "
+# Trip photos load straight from Google Cloud Storage with short-lived signed URLs.
+CSP = ("default-src 'self'; img-src 'self' blob: data: https://storage.googleapis.com; style-src 'self'; script-src 'self'; "
        "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 
 
@@ -429,6 +431,13 @@ def trips(on: str | None) -> dict:
         r = {k: t.get(k) for k in keep}
         r["photos"] = sorted((p for p in (t.get("photos") or []) if PHOTO_RE.match(str(p))), key=_photo_order)
         rows.append(r)
+    try:     # one call for the day's thumbnail URLs; photos load straight from Cloud Storage
+        thumbs = adex_get("photo-links", {"date": on}, ttl=600).get("photos") or {}
+    except AdexError:
+        thumbs = {}  # photo storage not set up yet: the trips still show, without pictures
+    for r in rows:
+        r["thumbs"] = {n: u for n, u in (thumbs.get(r["ticket"]) or {}).items()
+                       if n in r["photos"] and str(u).startswith("https://storage.googleapis.com/")}
     rows.sort(key=lambda r: (r["time_in"] or "", r["ticket"] or ""), reverse=True)
     done = [r for r in rows if r["status"] == "complete"]
     return {"date": on, "trips": rows, "complete": len(done),
@@ -448,17 +457,13 @@ def api_photo(ticket, name):
     if not TICKET_RE.match(ticket) or not PHOTO_RE.match(name):
         return jsonify({"error": "No such photo."}), 404
     try:
-        r = adex_get(f"photos/ticket/{ticket}/{name}.jpg", raw=True, timeout=10)
+        r = adex_get(f"photo-link/ticket/{ticket}/{name}", {"size": "full"}, ttl=600, timeout=10)
     except AdexError as e:
         return jsonify({"error": str(e)}), 503
-    if r.status_code == 404:
-        return jsonify({"error": "This photo has not reached the cloud yet."}), 404
-    if r.status_code == 503:
-        return jsonify({"error": "Photo storage is not set up in the weighbridge cloud yet."}), 503
-    if r.status_code != 200 or not r.content.startswith(b"\xff\xd8"):
-        return jsonify({"error": "No picture."}), 502
-    # photos never change once taken: let the signed-in browser keep them for a day
-    return Response(r.content, mimetype="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
+    url = str(r.get("url") or "")
+    if not url.startswith("https://storage.googleapis.com/"):
+        return jsonify({"error": "No such photo."}), 404
+    return redirect(url, 302)
 
 
 @bp.route("/TTD/api/live/state")
