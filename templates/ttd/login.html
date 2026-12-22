@@ -7,7 +7,7 @@
 <meta name="theme-color" content="#0E5230">
 <title>TTD · Legacy waste · Sign in</title>
 <link rel="icon" href="{{ url_for('static', filename='ttd/ttd.png') }}">
-<link rel="stylesheet" href="{{ url_for('static', filename='ttd/ttd.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='ttd/ttd.css', v=asset_v) }}">
 </head>
 <body class="login-page">
 <main class="login-shell">
@@ -46,6 +46,6 @@
     <p class="fine">Five wrong tries lock sign-in for 15 minutes.</p>
   </section>
 </main>
-<script src="{{ url_for('static', filename='ttd/login.js') }}"></script>
+<script src="{{ url_for('static', filename='ttd/login.js', v=asset_v) }}"></script>
 </body>
 </html>

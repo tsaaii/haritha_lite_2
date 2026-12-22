@@ -7,7 +7,7 @@
 <meta name="theme-color" content="#0E5230">
 <title>TTD · Legacy waste dashboard</title>
 <link rel="icon" href="{{ url_for('static', filename='ttd/ttd.png') }}">
-<link rel="stylesheet" href="{{ url_for('static', filename='ttd/ttd.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='ttd/ttd.css', v=asset_v) }}">
 </head>
 <body>
 <header class="top">
@@ -99,7 +99,7 @@
       <label class="inline">From <input type="date" id="r-from"></label>
       <label class="inline">To <input type="date" id="r-to"></label>
       <span class="grow"></span>
-      <a class="btn btn--primary" id="r-pdf" href="#">Download PDF</a>
+      <button class="btn btn--primary" id="r-pdf" data-pdf="summary">Summary PDF</button>
     </div>
     <div class="card table-card">
       <div class="table-scroll"><table id="r-table"></table></div>
@@ -148,6 +148,6 @@
     <p class="fine" id="c-info">Cameras switch on only when you click Watch, and stop after 5 minutes to save data.</p>
   </section>
 </main>
-<script src="{{ url_for('static', filename='ttd/ttd.js') }}"></script>
+<script src="{{ url_for('static', filename='ttd/ttd.js', v=asset_v) }}"></script>
 </body>
 </html>

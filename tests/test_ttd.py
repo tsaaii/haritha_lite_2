@@ -80,6 +80,8 @@ def fake_adex(url, params=None, headers=None, timeout=None):
                 return FakeResp(status=404, json_body={"detail": "No trips"})
             return FakeResp(json_body={"url": sign, "cached": len(PDF_CALLS) > 1, "complete": False,
                                        "filename": f"daily-slips-{D0}.pdf"})
+        if path == "pdf/summary":
+            return FakeResp(json_body={"url": sign, "cached": False, "filename": "summary.pdf", "trips": 2})
         if path == "pdf/weekly":
             return FakeResp(json_body={"url": sign, "cached": True, "filename": "weekly.pdf"})
         if path == "pdf/slip/T26120087":
@@ -482,6 +484,24 @@ class TestPdfDownloads(TTDBase):
         self.assertEqual(self.c.get("/TTD/api/pdf/weekly?week=2026-W51").get_json()["cached"], True)
         self.assertEqual(PDF_CALLS[-1][:2], ("pdf/weekly", {"week": "2026-W51"}))
         self.assertEqual(self.c.get("/TTD/api/pdf/slip/NOPE").status_code, 404)
+
+    def test_summary_report_for_the_dates_picked(self):
+        self.login()
+        r = self.c.get(f"/TTD/api/pdf/summary?from={D1}&to={D0}")
+        self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+        self.assertEqual(PDF_CALLS[-1][:2], ("pdf/summary", {"from": D1, "to": D0}))
+        for q in (f"from={D0}&to={D1}" if D0 > D1 else f"from={D1}&to=2020-01-01", "from=2024-01-01&to=2026-01-02",
+                  f"from={D0}", "from=x&to=y"):
+            self.assertEqual(self.c.get("/TTD/api/pdf/summary?" + q).status_code, 400, q)
+        page = self.c.get("/TTD").get_data(as_text=True)
+        self.assertIn('data-pdf="summary"', page)
+
+    def test_scripts_are_fetched_fresh_after_each_deploy(self):
+        self.login()
+        page = self.c.get("/TTD").get_data(as_text=True)
+        self.assertIn("ttd/ttd.js?v=" + ttd.ASSET_V, page)
+        self.assertIn("ttd/ttd.css?v=" + ttd.ASSET_V, page)
+        self.assertEqual(len(ttd.ASSET_V), 10)
 
     def test_inputs_are_checked_before_calling_the_api(self):
         self.login()

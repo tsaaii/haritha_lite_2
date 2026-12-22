@@ -131,7 +131,6 @@
   function qs() { return 'view=' + rview + '&from=' + encodeURIComponent($('r-from').value) + '&to=' + encodeURIComponent($('r-to').value); }
   function loadReport() {
     if (!$('r-from').value) defaultRange();
-    $('r-pdf').href = '/TTD/report.pdf?' + qs();
     return api('report?' + qs()).then(function (r) {
       showErr('');
       var label = { MSW: 'MSW inward', CnD: 'C&amp;D' };
@@ -175,8 +174,11 @@
   })();
   function downloadPdf(b) {
     var kind = b.dataset.pdf;
-    var arg = kind === 'slip' ? b.dataset.arg : kind === 'weekly' ? $('w-week').value : $('t-day').value;
-    var path = 'pdf/' + kind + (kind === 'slip' ? '/' + encodeURIComponent(arg) : '?' + (kind === 'weekly' ? 'week=' : 'date=') + encodeURIComponent(arg));
+    var path = 'pdf/' + kind + (
+      kind === 'slip' ? '/' + encodeURIComponent(b.dataset.arg) :
+      kind === 'weekly' ? '?week=' + encodeURIComponent($('w-week').value) :
+      kind === 'summary' ? '?from=' + encodeURIComponent($('r-from').value) + '&to=' + encodeURIComponent($('r-to').value) :
+      '?date=' + encodeURIComponent($('t-day').value));
     var label = b.textContent;
     b.disabled = true; b.textContent = 'Preparing…';
     var slow = setTimeout(function () { b.textContent = 'Collecting photos…'; }, 3000);
